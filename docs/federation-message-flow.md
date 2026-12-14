@@ -207,7 +207,9 @@ El endpoint de identidad sirve para rotación de claves y diagnóstico.
 - `FederationRemoteRepository.getOrCreateLocalId` resuelve o genera un ID local de forma race-safe (`insertIfNotExists` + relectura).
 - `FederationApplyService`:
   - valida que guild/canal/mensaje/autor pertenezcan al `origin` del sobre,
-  - mantiene la allowlist de guilds,
+  - mantiene la allowlist de guilds; el receptor también valida el guild remoto
+    contra `FLUXER_FEDERATION_GUILD_IDS`, así que la lista debe incluir los IDs
+    remotos esperados,
   - en modo ancla, mapea guild/canal remotos al guild/canal de aterrizaje,
   - crea un usuario local sustituto para el autor remoto,
   - deriva un ID de mensaje local determinista desde `(origin, remote_message_id)` y `created_at`,
@@ -265,6 +267,10 @@ pnpm --filter fluxer_api exec vitest run --config vitest.federation.config.ts
 - Se usan el outbox, el transporte HTTP, la verificación de firma, el inbox y la orquestación de aplicación reales.
 - Solo se sustituyen los repositorios de almacenamiento, el usuario, el canal y el dispatcher del gateway.
 - Cubre A→B, B→A, duplicados, payload manipulado tras firmar, origen no permitido y creación de guild/canal espejo con miembros locales.
+
+Para la prueba con dos instancias completas en un host Docker, incluidos UI,
+Postgres, Valkey, NATS y gateway, sigue
+[`federation-two-instance-host.md`](./federation-two-instance-host.md).
 
 ---
 

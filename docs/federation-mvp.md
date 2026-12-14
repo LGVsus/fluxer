@@ -531,4 +531,6 @@ el envelope, el outbox, el transporte HTTP, la verificación, el inbox y la
 orquestación de aplicación son los de producción.
 
 Esto **no** sustituye una prueba con dos instancias completas (Postgres, Valkey,
-NATS, gateway y frontend), que requiere el entorno de desarrollo habitual.
+NATS, gateway y frontend). Para ejecutarla en un host con Docker, con dos stacks
+aislados y una red compartida, sigue
+[`federation-two-instance-host.md`](./federation-two-instance-host.md).
