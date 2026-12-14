@@ -25,6 +25,7 @@ ignore = [
 	{ id = "RUSTSEC-2026-0372", reason = "zvariant_derive merged into zbus 6.0.0; the Linux desktop crates stay on zbus 5 until they move off its removed blocking API" },
 	{ id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not vulnerable. No maintained release exists yet and moving the workspace to jiff is its own change" },
 	{ id = "RUSTSEC-2026-0441", reason = "pin-utils is unmaintained, not vulnerable. Only wasmtimer uses it, through reqwest-retry, and wasmtimer 0.4.3 is the newest release" },
+	{ id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 is pulled only through nkeys 0.4/async-nats, which require the 4.x line; no fixed 4.x release exists and nkeys 0.6 is semver-incompatible with async-nats. The advisory affects only the nightly-only AVX-512 backend on x86_64; CI builds with stable 1.98.1." },
 ]
 
 # ---------------------------------------------------------------------------
