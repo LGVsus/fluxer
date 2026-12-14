@@ -230,7 +230,9 @@ class FakeUserRepository {
 
 class FakeChannelRepository {
 	readonly upserted: Array<MessageRow> = [];
+	readonly deleted: Array<{channelId: ChannelID; messageId: bigint; authorId: UserID}> = [];
 	readonly channels = new Map<string, Channel>();
+	private readonly messagesById = new Map<string, Message>();
 
 	readonly channelData = {
 		findUnique: async (channelId: ChannelID): Promise<Channel | null> => {
@@ -266,10 +268,23 @@ class FakeChannelRepository {
 		ensureGuildMarker: async (): Promise<void> => {},
 	};
 
+	private messageKey(channelId: ChannelID, messageId: bigint): string {
+		return `${channelId.toString()}\u0000${messageId.toString()}`;
+	}
+
 	readonly messages = {
+		getMessage: async (channelId: ChannelID, messageId: bigint): Promise<Message | null> => {
+			return this.messagesById.get(this.messageKey(channelId, messageId)) ?? null;
+		},
 		upsertMessage: async (row: MessageRow): Promise<Message> => {
 			this.upserted.push(row);
-			return new Message(row);
+			const message = new Message(row);
+			this.messagesById.set(this.messageKey(row.channel_id, row.message_id), message);
+			return message;
+		},
+		deleteMessage: async (channelId: ChannelID, messageId: bigint, authorId: UserID): Promise<void> => {
+			this.deleted.push({channelId, messageId, authorId});
+			this.messagesById.delete(this.messageKey(channelId, messageId));
 		},
 	};
 }
@@ -310,9 +325,19 @@ class FakeGatewayService {
 
 class FakeDispatcher implements FederationMessageDispatcher {
 	readonly dispatched: Array<{channel: Channel; message: Message; origin: string}> = [];
+	readonly updated: Array<{channel: Channel; message: Message; origin: string}> = [];
+	readonly deleted: Array<{channel: Channel; message: Message; origin: string}> = [];
 
 	async dispatchMessageCreate(params: {channel: Channel; message: Message; origin: string}): Promise<void> {
 		this.dispatched.push(params);
+	}
+
+	async dispatchMessageUpdate(params: {channel: Channel; message: Message; origin: string}): Promise<void> {
+		this.updated.push(params);
+	}
+
+	async dispatchMessageDelete(params: {channel: Channel; message: Message; origin: string}): Promise<void> {
+		this.deleted.push(params);
 	}
 }
 
@@ -535,15 +560,21 @@ async function createTwoNodes(mirror: MirrorOptions = {guilds: false}): Promise<
 	return {nodeA, nodeB};
 }
 
-function buildMessage(id: bigint, content: string): Message {
+function buildMessage(id: bigint, content: string, overrides: Partial<Message> = {}): Message {
 	return {
 		id,
 		content,
+		authorId: createUserID(BigInt(AUTHOR_ID)),
+		webhookId: null,
 		type: MessageTypes.DEFAULT,
 		attachments: [],
 		stickers: [],
 		embeds: [],
 		reference: null,
+		editedTimestamp: null,
+		pinnedTimestamp: null,
+		version: 1,
+		...overrides,
 	} as unknown as Message;
 }
 
@@ -706,6 +737,38 @@ describe('Federation two-instance flow', () => {
 
 		expect(response.status).toBe(403);
 		expect(nodeB.inbox.rows.size).toBe(0);
+	});
+
+	it('delivers edits and deletes after the original message', async () => {
+		const {nodeA, nodeB} = await createTwoNodes();
+		const createdAt = new Date();
+		await enqueueMessage(nodeA, buildMessage(MESSAGE_ID, 'original'));
+		await nodeA.outbox.drainPeer(nodeB.config.instanceId);
+		await waitFor(() => nodeB.apply.channel.upserted.length === 1);
+
+		await nodeA.outbox.enqueueMessageEdited({
+			message: buildMessage(MESSAGE_ID, 'editado', {
+				editedTimestamp: new Date(createdAt.getTime() + 1_000),
+				version: 2,
+			}),
+			channel: CHANNEL,
+		});
+		await nodeA.outbox.drainPeer(nodeB.config.instanceId);
+		await waitFor(() => nodeB.apply.dispatcher.updated.length === 1);
+
+		expect(nodeB.apply.channel.upserted[1]!.content).toBe('editado');
+		expect(nodeB.apply.dispatcher.updated[0]!.message.content).toBe('editado');
+
+		const localMessageId = nodeB.apply.channel.upserted[0]!.message_id;
+		await nodeA.outbox.enqueueMessageDeleted({
+			message: buildMessage(MESSAGE_ID, 'editado', {version: 2}),
+			channel: CHANNEL,
+		});
+		await nodeA.outbox.drainPeer(nodeB.config.instanceId);
+		await waitFor(() => nodeB.apply.dispatcher.deleted.length === 1);
+
+		expect(nodeB.apply.channel.deleted).toHaveLength(1);
+		expect(nodeB.apply.channel.deleted[0]!.messageId).toBe(localMessageId);
 	});
 
 	it('mirrors the remote guild and channel when mirrorGuilds is enabled', async () => {

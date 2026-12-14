@@ -153,6 +153,7 @@ export class MessageService {
 			mentionService: this.mention,
 			messageWriteLock: this.writeLock,
 			crosspostPropagation: this.crosspostPropagation,
+			federationOutbox,
 		});
 		this.deletion = new MessageDeleteService({
 			channelRepository,
@@ -164,6 +165,7 @@ export class MessageService {
 			searchService: this.search,
 			guildAuditLogService,
 			crosspostPropagation: this.crosspostPropagation,
+			federationOutbox,
 		});
 		this.crosspost = new MessageCrosspostService({
 			channelRepository,

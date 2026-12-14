@@ -142,11 +142,15 @@ function buildMessage(overrides: Partial<Message> = {}): Message {
 	return {
 		id: 300n,
 		content: 'hola',
+		authorId: 1n,
+		webhookId: null,
 		type: MessageTypes.DEFAULT,
 		attachments: [],
 		stickers: [],
 		embeds: [],
 		reference: null,
+		editedTimestamp: null,
+		version: 1,
 		...overrides,
 	} as unknown as Message;
 }
@@ -346,6 +350,58 @@ describe('FederationOutboxService enqueue', () => {
 		await enqueue(service);
 
 		expect(repository.rows.size).toBe(1);
+	});
+
+	it('stores edit events with a versioned event id', async () => {
+		const {service, repository} = createService();
+		const editedAt = new Date('2026-11-24T17:01:00.000Z');
+
+		await service.enqueueMessageEdited({
+			message: buildMessage({content: 'editado', editedTimestamp: editedAt, version: 2}),
+			channel: CHANNEL,
+		});
+
+		const row = storedRow(repository, `300_edit_${editedAt.getTime()}_2`);
+		expect(row.type).toBe('message.edit');
+		expect(JSON.parse(row.payload)).toEqual({
+			guild: {origin: 'chat-a.example.org', id: '100'},
+			channel: {origin: 'chat-a.example.org', id: '200'},
+			message: {
+				origin: 'chat-a.example.org',
+				id: '300',
+				author: {origin: 'chat-a.example.org', id: '1'},
+				content: 'editado',
+				edited_at: editedAt.toISOString(),
+			},
+		});
+	});
+
+	it('stores delete events for federated guild messages', async () => {
+		const {service, repository} = createService();
+
+		await service.enqueueMessageDeleted({message: buildMessage(), channel: CHANNEL});
+
+		const row = storedRow(repository, '300_delete');
+		expect(row.type).toBe('message.delete');
+		expect(JSON.parse(row.payload)).toEqual({
+			guild: {origin: 'chat-a.example.org', id: '100'},
+			channel: {origin: 'chat-a.example.org', id: '200'},
+			message: {
+				origin: 'chat-a.example.org',
+				id: '300',
+				author: {origin: 'chat-a.example.org', id: '1'},
+				deleted_at: NOW.toISOString(),
+			},
+		});
+	});
+
+	it('skips edit and delete events outside the guild allowlist', async () => {
+		const {service, repository} = createService({config: {guildIds: new Set(['999'])}});
+
+		await service.enqueueMessageEdited({message: buildMessage(), channel: CHANNEL});
+		await service.enqueueMessageDeleted({message: buildMessage(), channel: CHANNEL});
+
+		expect(repository.rows.size).toBe(0);
 	});
 });
 

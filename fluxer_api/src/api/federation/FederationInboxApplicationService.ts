@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type {IFederationApplyService} from '@app/api/federation/FederationApplyService';
+import type {FederationApplyResult, IFederationApplyService} from '@app/api/federation/FederationApplyService';
 import type {SignedFederationEvent} from '@app/api/federation/FederationEvent';
 import type {IFederationInboxRepository} from '@app/api/federation/FederationInboxRepository';
 import {federationAppliedTotal} from '@app/api/federation/FederationMetrics';
@@ -24,12 +24,18 @@ export class FederationInboxApplicationService {
 			if (existing?.status !== 'received') {
 				return;
 			}
-			if (event.type !== 'message.create') {
+			let result: FederationApplyResult;
+			if (event.type === 'message.create') {
+				result = await this.applyService.applyMessageCreate(event);
+			} else if (event.type === 'message.edit') {
+				result = await this.applyService.applyMessageEdit(event);
+			} else if (event.type === 'message.delete') {
+				result = await this.applyService.applyMessageDelete(event);
+			} else {
 				await this.repository.markRejected(event.origin, event.event_id, 'unsupported_event_type');
 				federationAppliedTotal.inc('result="rejected"');
 				return;
 			}
-			const result = await this.applyService.applyMessageCreate(event);
 			if (!result.ok) {
 				await this.repository.markRejected(event.origin, event.event_id, result.reason);
 				federationAppliedTotal.inc('result="rejected"');

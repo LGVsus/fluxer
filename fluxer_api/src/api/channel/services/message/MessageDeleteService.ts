@@ -20,6 +20,7 @@ import type {MessageValidationService} from '@app/api/channel/services/message/M
 import {isPersonalNotesChannelId} from '@app/api/channel/services/PersonalNotesChannelRepair';
 import {SYSTEM_USER_ID} from '@app/api/constants/Core';
 import type {ThreadViewer} from '@app/api/experiment/ChannelThreadsGate';
+import type {FederationOutboxService} from '@app/api/federation/FederationOutboxService';
 import type {GuildAuditLogService} from '@app/api/guild/GuildAuditLogService';
 import type {IPurgeQueue} from '@app/api/infrastructure/CachePurgeQueue';
 import type {IGatewayService} from '@app/api/infrastructure/IGatewayService';
@@ -52,6 +53,7 @@ interface MessageDeleteServiceDeps {
 	gatewayService: IGatewayService;
 	guildAuditLogService: GuildAuditLogService;
 	crosspostPropagation: CrosspostPropagation;
+	federationOutbox: FederationOutboxService;
 }
 
 export class MessageDeleteService {
@@ -70,6 +72,7 @@ export class MessageDeleteService {
 		);
 		await this.decrementThreadMessageCount(channel, [messageId]);
 		await dispatchMessageDelete({gatewayService: this.deps.gatewayService, channel, messageId, message});
+		void this.deps.federationOutbox.enqueueMessageDeleted({message, channel});
 		await this.deps.crosspostPropagation.enqueueCrosspostSourceRemoval({
 			messages: [message],
 			mode: 'source_deleted',
@@ -212,6 +215,9 @@ export class MessageDeleteService {
 			),
 		);
 		await this.deps.channelRepository.messages.bulkDeleteMessages(channelId, messageIds);
+		for (const message of existingMessages) {
+			void this.deps.federationOutbox.enqueueMessageDeleted({message, channel});
+		}
 		const existingIds = existingMessages.map((message) => message.id);
 		await this.decrementThreadMessageCount(channel, existingIds);
 		await dispatchMessageDeleteBulk({

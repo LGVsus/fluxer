@@ -239,7 +239,7 @@ Reglas:
   "message": {
     "origin": "chat.example.org",
     "id": "789",
-    "author": {"handle": "ana@chat.example.org", "display_name": "Ana"},
+    "author": {"origin": "chat.example.org", "id": "321", "handle": "ana@chat.example.org", "display_name": "Ana"},
     "content": "hola",
     "created_at": "2026-11-24T17:00:00.000Z",
     "reply_to": null
@@ -247,8 +247,44 @@ Reglas:
 }
 ```
 
-`message.edit` y `message.delete` usan la misma dirección y añaden
-`edited_at` o un tombstone. En v1, el tombstone gana sobre el contenido anterior.
+### Carga útil `message.edit`
+
+```json
+{
+  "guild":   {"origin": "chat.example.org", "id": "123"},
+  "channel": {"origin": "chat.example.org", "id": "456"},
+  "message": {
+    "origin": "chat.example.org",
+    "id": "789",
+    "author": {"origin": "chat.example.org", "id": "321"},
+    "content": "hola editado",
+    "edited_at": "2026-11-24T17:05:00.000Z"
+  }
+}
+```
+
+### Carga útil `message.delete`
+
+```json
+{
+  "guild":   {"origin": "chat.example.org", "id": "123"},
+  "channel": {"origin": "chat.example.org", "id": "456"},
+  "message": {
+    "origin": "chat.example.org",
+    "id": "789",
+    "author": {"origin": "chat.example.org", "id": "321"},
+    "deleted_at": "2026-11-24T17:06:00.000Z"
+  }
+}
+```
+
+El receptor resuelve guild, canal, mensaje y autor contra
+`federation_remote_entities`. Una edición solo se aplica si el autor remoto
+coincide con el autor local guardado; un borrado elimina la fila local y despacha
+`MESSAGE_DELETE`. Los eventos usan IDs únicos por edición
+(`<message_id>_edit_<timestamp>_<version>`) y por borrado (`<message_id>_delete`).
+La deduplicación por `event_id` evita reaplicarlos; repetir una edición con el
+mismo contenido es idempotente.
 
 ### Estados
 
@@ -409,13 +445,20 @@ evento grande, reloj desviado, clave revocada, tombstone.
    guild y se unen los miembros al gateway. El
    nombre de guild/canal viaja en el payload; si falta, se usa un nombre de
    respaldo. En este modo `FLUXER_FEDERATION_TEST_CHANNEL_ID` se ignora.
-7. **Etapa 4 — robustez.** Hecha la base: cursor de secuencia por origen en KV,
+7. **Etapa 3.3 — edición y borrado.** Hecha en `FederationOutboxService.ts`,
+   `FederationApplyService.ts`, `FederationInboxApplicationService.ts`,
+   `FederationMessageGatewayDispatcher.ts`, `MessageEditService.ts` y
+   `MessageDeleteService.ts`. Incluye payloads de edición/borrado, resolución de
+   entidades remotas, validación de autor, actualización/borrado local y despacho
+   de `MESSAGE_UPDATE`/`MESSAGE_DELETE`. El outbox solo emite para guilds de
+   `FLUXER_FEDERATION_GUILD_IDS` y omite mensajes de webhook.
+8. **Etapa 4 — robustez.** Hecha la base: cursor de secuencia por origen en KV,
    dedupe y replay, límite de tamaño y longitud, métricas Prometheus de entrada,
    aplicación y outbox, y worker de reconciliación (`reconcileFederationInbox`,
    cada 30s) para eventos que quedaron en `received` tras una caída. La indexación
    de pendientes usa un barrido acotado por origen; una tabla índice dedicada queda
    como mejora si el volumen crece.
-8. **Etapa 5 — después.** Actualizaciones/borrados de guilds y canales espejo,
+9. **Etapa 5 — después.** Actualizaciones/borrados de guilds y canales espejo,
    asignación de roles remotos a miembros locales, overwrites de usuarios remotos
    distintos del autor, emojis/recursos por hash, descubrimiento, autoridad de
    cuentas y medios.
@@ -482,7 +525,7 @@ servidor HTTP `POST /federation/v1/events`. El flujo que se ejercita es el real:
    crea el autor sustituto, mapea guild/canal, persiste el mensaje y lo despacha.
 
 Las pruebas cubren entrega A→B y B→A, duplicados, payload manipulado después de
-firmar y origen no autorizado. Lo que se sustituye son los repositorios de
+firmar, origen no autorizado, edición y borrado. Lo que se sustituye son los repositorios de
 almacenamiento, el usuario, el canal y el dispatcher del gateway; la criptografía,
 el envelope, el outbox, el transporte HTTP, la verificación, el inbox y la
 orquestación de aplicación son los de producción.

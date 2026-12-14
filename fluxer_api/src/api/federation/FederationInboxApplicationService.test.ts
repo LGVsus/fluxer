@@ -54,10 +54,24 @@ class FakeInboxRepository implements IFederationInboxRepository {
 
 class FakeApplyService implements IFederationApplyService {
 	calls = 0;
+	editCalls = 0;
+	deleteCalls = 0;
 	constructor(private readonly result: FederationApplyResult = {ok: true}) {}
 
 	async applyMessageCreate(_event: SignedFederationEvent): Promise<FederationApplyResult> {
 		this.calls += 1;
+		return this.result;
+	}
+
+	async applyMessageEdit(_event: SignedFederationEvent): Promise<FederationApplyResult> {
+		this.calls += 1;
+		this.editCalls += 1;
+		return this.result;
+	}
+
+	async applyMessageDelete(_event: SignedFederationEvent): Promise<FederationApplyResult> {
+		this.calls += 1;
+		this.deleteCalls += 1;
 		return this.result;
 	}
 }
@@ -110,15 +124,17 @@ describe('FederationInboxApplicationService', () => {
 		expect(repository.rejected).toEqual([{origin: PEER_ID, eventId: 'event-1', reason: 'invalid_payload'}]);
 	});
 
-	it('rejects unsupported event types without calling the apply service', async () => {
+	it('routes edit and delete events to their apply methods', async () => {
 		const repository = new FakeInboxRepository();
 		const applyService = new FakeApplyService();
 		const service = new FederationInboxApplicationService(repository, applyService);
 
+		await service.apply(buildEvent({type: 'message.edit'}));
 		await service.apply(buildEvent({type: 'message.delete'}));
 
-		expect(applyService.calls).toBe(0);
-		expect(repository.rejected).toEqual([{origin: PEER_ID, eventId: 'event-1', reason: 'unsupported_event_type'}]);
+		expect(applyService.editCalls).toBe(1);
+		expect(applyService.deleteCalls).toBe(1);
+		expect(repository.rejected).toHaveLength(0);
 	});
 
 	it('does nothing when the inbox row is not received', async () => {

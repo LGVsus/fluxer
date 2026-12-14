@@ -134,11 +134,12 @@ sequenceDiagram
   participant U as Usuario de B
 
   A->>B: message.delete (evento firmado)
-  B->>B: verificar y persistir tombstone
-  B->>B: ocultar/marcar mensaje remoto
+  B->>B: verificar y persistir evento
+  B->>B: resolver mapeo y validar autor
+  B->>B: borrar la fila local del mensaje
   B-->>A: 202 ACK
-  Note over B: no se promete borrado físico\nen copias ya replicadas
-  B->>U: actualización (mensaje eliminado)
+  Note over B: las copias ya replicadas\nno se pueden recuperar
+  B->>U: MESSAGE_DELETE
 ```
 
 ---
@@ -211,7 +212,11 @@ El endpoint de identidad sirve para rotación de claves y diagnóstico.
   - crea un usuario local sustituto para el autor remoto,
   - deriva un ID de mensaje local determinista desde `(origin, remote_message_id)` y `created_at`,
   - inserta el `MessageRow` con `channelRepository.messages.upsertMessage(..., {isInsert: true})`,
-  - despacha `MESSAGE_CREATE` con `dispatchMessageCreateBroadcast` usando el `Message` persistido.
+  - despacha `MESSAGE_CREATE` con `dispatchMessageCreateBroadcast` usando el `Message` persistido,
+  - en `message.edit` resuelve el mensaje local, valida que el autor remoto coincida y actualiza
+    `content`/`edited_timestamp` antes de despachar `MESSAGE_UPDATE`,
+  - en `message.delete` resuelve el mensaje local, valida el autor, borra la fila y despacha
+    `MESSAGE_DELETE`.
 - Reaplicar el mismo evento produce el mismo `message_id` local y no crea filas nuevas en el mapeo.
 - Sin espejos, guild/canal remotos se mapean al canal de aterrizaje configurado.
 

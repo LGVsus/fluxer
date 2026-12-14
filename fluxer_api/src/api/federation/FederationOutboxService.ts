@@ -69,6 +69,37 @@ export interface EnqueueFederationMessageParams {
 	user: User;
 }
 
+interface EnqueueFederationMessageReferenceParams {
+	message: Message;
+	channel: Channel;
+}
+
+interface FederationMessageReference {
+	origin: string;
+	id: string;
+}
+
+interface FederationMessageAuthorReference extends FederationMessageReference {
+	author: FederationMessageReference;
+}
+
+interface FederationMessageEditPayload {
+	guild: FederationMessageReference;
+	channel: FederationMessageReference;
+	message: FederationMessageAuthorReference & {
+		content: string;
+		edited_at: string;
+	};
+}
+
+interface FederationMessageDeletePayload {
+	guild: FederationMessageReference;
+	channel: FederationMessageReference;
+	message: FederationMessageAuthorReference & {
+		deleted_at: string;
+	};
+}
+
 interface FederationMessagePayload {
 	guild: {origin: string; id: string; name: string; roles?: Array<FederationRolePayload>};
 	channel: {
@@ -210,6 +241,7 @@ export class FederationOutboxService {
 		if (!guild || channel.guildId === null) return;
 		if (!config.guildIds.has(guild.id)) return;
 		if (message.type !== MessageTypes.DEFAULT && message.type !== MessageTypes.REPLY) return;
+		if (message.webhookId !== null) return;
 		const content = message.content;
 		if (content === null || content.trim().length === 0) return;
 		if (message.attachments.length > 0 || message.stickers.length > 0 || message.embeds.length > 0) return;
@@ -280,6 +312,100 @@ export class FederationOutboxService {
 			}
 		} catch (error) {
 			this.deps.logger.warn({messageId: message.id.toString(), error}, 'Failed to enqueue federation event');
+		}
+	}
+
+	async enqueueMessageEdited(params: EnqueueFederationMessageReferenceParams): Promise<void> {
+		const {config} = this.deps;
+		if (!config.enabled) return;
+		const {message, channel} = params;
+		const guildId = channel.guildId?.toString();
+		if (!guildId || !config.guildIds.has(guildId)) return;
+		if (message.type !== MessageTypes.DEFAULT && message.type !== MessageTypes.REPLY) return;
+		const content = message.content;
+		const authorId = message.authorId?.toString();
+		if (content === null || !authorId) return;
+		const editedAt = message.editedTimestamp ?? this.now();
+		const eventId = `${message.id.toString()}_edit_${editedAt.getTime()}_${message.version}`;
+		const payload: FederationMessageEditPayload = {
+			guild: {origin: config.instanceId, id: guildId},
+			channel: {origin: config.instanceId, id: channel.id.toString()},
+			message: {
+				origin: config.instanceId,
+				id: message.id.toString(),
+				author: {origin: config.instanceId, id: authorId},
+				content,
+				edited_at: editedAt.toISOString(),
+			},
+		};
+		await this.enqueueEvent({eventId, type: 'message.edit', payload, messageId: message.id.toString()});
+	}
+
+	async enqueueMessageDeleted(params: EnqueueFederationMessageReferenceParams): Promise<void> {
+		const {config} = this.deps;
+		if (!config.enabled) return;
+		const {message, channel} = params;
+		const guildId = channel.guildId?.toString();
+		if (!guildId || !config.guildIds.has(guildId)) return;
+		if (message.type !== MessageTypes.DEFAULT && message.type !== MessageTypes.REPLY) return;
+		if (message.webhookId !== null) return;
+		const authorId = message.authorId?.toString();
+		if (!authorId) return;
+		const eventId = `${message.id.toString()}_delete`;
+		const payload: FederationMessageDeletePayload = {
+			guild: {origin: config.instanceId, id: guildId},
+			channel: {origin: config.instanceId, id: channel.id.toString()},
+			message: {
+				origin: config.instanceId,
+				id: message.id.toString(),
+				author: {origin: config.instanceId, id: authorId},
+				deleted_at: this.now().toISOString(),
+			},
+		};
+		await this.enqueueEvent({eventId, type: 'message.delete', payload, messageId: message.id.toString()});
+	}
+
+	private async enqueueEvent(params: {
+		eventId: string;
+		type: FederationEventType;
+		payload: FederationMessageEditPayload | FederationMessageDeletePayload;
+		messageId: string;
+	}): Promise<void> {
+		const {config} = this.deps;
+		try {
+			const seq = await this.deps.kv.incr(this.seqKey());
+			if (!Number.isSafeInteger(seq) || seq < 0) {
+				throw new Error('Federation sequence exceeded the safe integer range');
+			}
+			const createdAt = this.now();
+			const serializedPayload = JSON.stringify(params.payload);
+			const results = await Promise.allSettled(
+				config.peers.map((peer) =>
+					this.deps.repository.insertIfAbsent({
+						target_instance_id: peer.instanceId,
+						event_id: params.eventId,
+						origin: config.instanceId,
+						seq: BigInt(seq),
+						type: params.type,
+						payload: serializedPayload,
+						created_at: createdAt,
+						next_attempt_at: createdAt,
+						attempts: 0,
+						last_error: null,
+						last_attempt_at: null,
+					}),
+				),
+			);
+			for (const [index, result] of results.entries()) {
+				if (result.status === 'rejected') {
+					this.deps.logger.warn(
+						{peer: config.peers[index]?.instanceId, eventId: params.eventId, error: result.reason},
+						'Failed to enqueue federation outbox row',
+					);
+				}
+			}
+		} catch (error) {
+			this.deps.logger.warn({messageId: params.messageId, error}, 'Failed to enqueue federation event');
 		}
 	}
 

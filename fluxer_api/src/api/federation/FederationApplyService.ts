@@ -47,6 +47,8 @@ const NOOP_LOGGER: FederationApplyLogger = {warn() {}};
 
 export interface FederationMessageDispatcher {
 	dispatchMessageCreate(params: {channel: Channel; message: Message; origin: string}): Promise<void>;
+	dispatchMessageUpdate(params: {channel: Channel; message: Message; origin: string}): Promise<void>;
+	dispatchMessageDelete(params: {channel: Channel; message: Message; origin: string}): Promise<void>;
 }
 
 export interface FederationApplyServiceDeps {
@@ -64,6 +66,8 @@ export type FederationApplyResult = {ok: true} | {ok: false; reason: string};
 
 export interface IFederationApplyService {
 	applyMessageCreate(event: SignedFederationEvent): Promise<FederationApplyResult>;
+	applyMessageEdit(event: SignedFederationEvent): Promise<FederationApplyResult>;
+	applyMessageDelete(event: SignedFederationEvent): Promise<FederationApplyResult>;
 }
 
 interface MessageCreatePayload {
@@ -101,6 +105,37 @@ interface NormalizedMessageCreate {
 }
 
 type NormalizedResult = {ok: true; value: NormalizedMessageCreate} | {ok: false; reason: string};
+
+interface MessageReferencePayload {
+	guild?: {origin?: unknown; id?: unknown};
+	channel?: {origin?: unknown; id?: unknown};
+	message?: {
+		origin?: unknown;
+		id?: unknown;
+		author?: {origin?: unknown; id?: unknown};
+		content?: unknown;
+		edited_at?: unknown;
+		deleted_at?: unknown;
+	};
+}
+
+interface NormalizedMessageReference {
+	remoteGuildId: string;
+	remoteChannelId: string;
+	remoteMessageId: string;
+	remoteAuthorId: string;
+}
+
+type NormalizedReferenceResult = {ok: true; value: NormalizedMessageReference} | {ok: false; reason: string};
+
+interface ResolvedLocalMessage {
+	ok: true;
+	channel: Channel;
+	message: Message;
+	authorId: UserID;
+}
+
+type ResolvedLocalMessageResult = ResolvedLocalMessage | {ok: false; reason: string};
 
 function readIdentifier(value: unknown): string | null {
 	if (typeof value !== 'string') return null;
@@ -275,6 +310,29 @@ function normalizeMessageCreate(event: SignedFederationEvent, config: Federation
 	};
 }
 
+function normalizeMessageReference(event: SignedFederationEvent, config: FederationConfig): NormalizedReferenceResult {
+	const payload = event.payload as unknown as MessageReferencePayload;
+	const remoteGuildId = readIdentifier(payload.guild?.id);
+	if (remoteGuildId === null || !config.guildIds.has(remoteGuildId)) {
+		return {ok: false, reason: 'invalid_payload'};
+	}
+	const remoteChannelId = readIdentifier(payload.channel?.id);
+	const remoteMessageId = readIdentifier(payload.message?.id);
+	const remoteAuthorId = readIdentifier(payload.message?.author?.id);
+	if (remoteChannelId === null || remoteMessageId === null || remoteAuthorId === null) {
+		return {ok: false, reason: 'invalid_payload'};
+	}
+	if (
+		readOrigin(payload.guild?.origin, event.origin) === null ||
+		readOrigin(payload.channel?.origin, event.origin) === null ||
+		readOrigin(payload.message?.origin, event.origin) === null ||
+		readOrigin(payload.message?.author?.origin, event.origin) === null
+	) {
+		return {ok: false, reason: 'origin_mismatch'};
+	}
+	return {ok: true, value: {remoteGuildId, remoteChannelId, remoteMessageId, remoteAuthorId}};
+}
+
 export class FederationApplyService implements IFederationApplyService {
 	private readonly logger: FederationApplyLogger;
 
@@ -353,6 +411,99 @@ export class FederationApplyService implements IFederationApplyService {
 		const message = await this.deps.channelRepository.messages.upsertMessage(row, null, {isInsert: true});
 		await this.deps.messageDispatcher.dispatchMessageCreate({channel, message, origin: event.origin});
 		return {ok: true};
+	}
+
+	async applyMessageEdit(event: SignedFederationEvent): Promise<FederationApplyResult> {
+		if (!this.deps.config.enabled) {
+			return {ok: false, reason: 'federation_disabled'};
+		}
+		const normalized = normalizeMessageReference(event, this.deps.config);
+		if (!normalized.ok) {
+			return normalized;
+		}
+		const payload = event.payload as unknown as MessageReferencePayload;
+		const content = payload.message?.content;
+		if (typeof content !== 'string' || content.length > MAX_MESSAGE_LENGTH_PREMIUM) {
+			return {ok: false, reason: 'invalid_payload'};
+		}
+		const local = await this.resolveLocalMessage(event.origin, normalized.value);
+		if (!local.ok) {
+			return local;
+		}
+		const editedAt = readDate(payload.message?.edited_at, new Date(event.occurred_at));
+		const row = local.message.toRow();
+		row.content = content;
+		row.edited_timestamp = editedAt;
+		const message = await this.deps.channelRepository.messages.upsertMessage(row, local.message.toRow());
+		await this.deps.messageDispatcher.dispatchMessageUpdate({
+			channel: local.channel,
+			message,
+			origin: event.origin,
+		});
+		return {ok: true};
+	}
+
+	async applyMessageDelete(event: SignedFederationEvent): Promise<FederationApplyResult> {
+		if (!this.deps.config.enabled) {
+			return {ok: false, reason: 'federation_disabled'};
+		}
+		const normalized = normalizeMessageReference(event, this.deps.config);
+		if (!normalized.ok) {
+			return normalized;
+		}
+		const local = await this.resolveLocalMessage(event.origin, normalized.value);
+		if (!local.ok) {
+			return local;
+		}
+		await this.deps.channelRepository.messages.deleteMessage(
+			local.channel.id,
+			local.message.id,
+			local.authorId,
+			local.message.pinnedTimestamp ?? undefined,
+		);
+		await this.deps.messageDispatcher.dispatchMessageDelete({
+			channel: local.channel,
+			message: local.message,
+			origin: event.origin,
+		});
+		return {ok: true};
+	}
+
+	private async resolveLocalMessage(
+		origin: string,
+		reference: NormalizedMessageReference,
+	): Promise<ResolvedLocalMessageResult> {
+		const guildLocalId = await this.deps.remoteRepository.getLocalId(origin, 'guild', reference.remoteGuildId);
+		if (guildLocalId === null) {
+			return {ok: false, reason: 'unknown_guild'};
+		}
+		const channelLocalId = await this.deps.remoteRepository.getLocalId(origin, 'channel', reference.remoteChannelId);
+		if (channelLocalId === null) {
+			return {ok: false, reason: 'unknown_channel'};
+		}
+		const channel = await this.deps.channelRepository.channelData.findUnique(createChannelID(channelLocalId));
+		if (!channel || channel.guildId === null) {
+			return {ok: false, reason: 'unknown_channel'};
+		}
+		if (channel.guildId.toString() !== guildLocalId.toString()) {
+			return {ok: false, reason: 'guild_mismatch'};
+		}
+		const messageLocalId = await this.deps.remoteRepository.getLocalId(origin, 'message', reference.remoteMessageId);
+		if (messageLocalId === null) {
+			return {ok: false, reason: 'unknown_message'};
+		}
+		const message = await this.deps.channelRepository.messages.getMessage(channel.id, createMessageID(messageLocalId));
+		if (!message) {
+			return {ok: false, reason: 'unknown_message'};
+		}
+		const authorLocalId = await this.deps.remoteRepository.getLocalId(origin, 'user', reference.remoteAuthorId);
+		if (authorLocalId === null) {
+			return {ok: false, reason: 'unknown_author'};
+		}
+		if (message.authorId === null || message.authorId.toString() !== authorLocalId.toString()) {
+			return {ok: false, reason: 'author_mismatch'};
+		}
+		return {ok: true, channel, message, authorId: createUserID(authorLocalId)};
 	}
 
 	private async resolveAnchorChannel(): Promise<Channel | null> {

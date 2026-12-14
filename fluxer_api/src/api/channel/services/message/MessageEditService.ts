@@ -19,6 +19,7 @@ import type {MessageWriteLock} from '@app/api/channel/services/message/MessageWr
 import {isPersonalNotesChannelId} from '@app/api/channel/services/PersonalNotesChannelRepair';
 import {assertThreadInteractionAllowed} from '@app/api/channel/services/thread/ThreadInteractionGuards';
 import type {ThreadViewer} from '@app/api/experiment/ChannelThreadsGate';
+import type {FederationOutboxService} from '@app/api/federation/FederationOutboxService';
 import type {IGatewayService} from '@app/api/infrastructure/IGatewayService';
 import {Logger} from '@app/api/Logger';
 import type {RequestCache} from '@app/api/middleware/RequestCacheMiddleware';
@@ -53,6 +54,7 @@ interface MessageEditServiceDeps {
 	mentionService: MessageMentionService;
 	messageWriteLock: MessageWriteLock;
 	crosspostPropagation: CrosspostPropagation;
+	federationOutbox: FederationOutboxService;
 }
 
 export class MessageEditService {
@@ -159,6 +161,9 @@ export class MessageEditService {
 				});
 			});
 			await this.deps.crosspostPropagation.propagateEdit(editedMessage);
+			if (data.content !== undefined && editedMessage.content !== message.content) {
+				void this.deps.federationOutbox.enqueueMessageEdited({message: editedMessage, channel});
+			}
 			return {message: editedMessage, authChannel};
 		}
 		if (user && !isPersonalNotesChannelId({userId, channelId})) {
@@ -212,6 +217,9 @@ export class MessageEditService {
 		}
 		await dispatchMessageUpdateBroadcast({gatewayService: this.deps.gatewayService, channel, message: updatedMessage});
 		await this.deps.crosspostPropagation.propagateEdit(updatedMessage);
+		if (data.content !== undefined && updatedMessage.content !== message.content) {
+			void this.deps.federationOutbox.enqueueMessageEdited({message: updatedMessage, channel});
+		}
 		if (user && ((data.content !== undefined && data.content !== message.content) || hasNewAttachments)) {
 			emitMessageUpdated({
 				user,

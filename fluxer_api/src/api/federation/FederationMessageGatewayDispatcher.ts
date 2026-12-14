@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {dispatchMessageCreateBroadcast} from '@app/api/channel/services/message/MessageGatewayDispatch';
+import {
+	dispatchMessageCreateBroadcast,
+	dispatchMessageDelete,
+	dispatchMessageUpdateBroadcast,
+} from '@app/api/channel/services/message/MessageGatewayDispatch';
 import type {FederationMessageDispatcher} from '@app/api/federation/FederationApplyService';
 import type {IGatewayService} from '@app/api/infrastructure/IGatewayService';
 import type {Channel} from '@app/api/models/Channel';
@@ -15,6 +19,24 @@ export class GatewayFederationMessageDispatcher implements FederationMessageDisp
 			channel: params.channel,
 			message: params.message,
 			sourceGuildId: params.channel.guildId,
+		});
+	}
+
+	async dispatchMessageUpdate(params: {channel: Channel; message: Message; origin: string}): Promise<void> {
+		await dispatchMessageUpdateBroadcast({
+			gatewayService: this.gatewayService,
+			channel: params.channel,
+			message: params.message,
+			sourceGuildId: params.channel.guildId,
+		});
+	}
+
+	async dispatchMessageDelete(params: {channel: Channel; message: Message; origin: string}): Promise<void> {
+		await dispatchMessageDelete({
+			gatewayService: this.gatewayService,
+			channel: params.channel,
+			messageId: params.message.id,
+			message: params.message,
 		});
 	}
 }

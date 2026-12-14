@@ -95,6 +95,49 @@ function buildEvent(
 	});
 }
 
+function buildMessageEditEvent(overrides: {content?: string; authorId?: string; origin?: string} = {}) {
+	return createFederationEvent({
+		eventId: 'event-edit-1',
+		origin: PEER_ID,
+		seq: 2,
+		type: 'message.edit',
+		occurredAt: new Date(),
+		payload: {
+			guild: {origin: overrides.origin ?? PEER_ID, id: '100'},
+			channel: {origin: overrides.origin ?? PEER_ID, id: '300'},
+			message: {
+				origin: overrides.origin ?? PEER_ID,
+				id: '400',
+				author: {origin: PEER_ID, id: overrides.authorId ?? '500'},
+				content: overrides.content ?? 'adios',
+				edited_at: '2026-12-14T00:01:00.000Z',
+			},
+		},
+		sign: (bytes) => signFederationBytes(bytes, keyPair.privateKey),
+	});
+}
+
+function buildMessageDeleteEvent() {
+	return createFederationEvent({
+		eventId: 'event-delete-1',
+		origin: PEER_ID,
+		seq: 3,
+		type: 'message.delete',
+		occurredAt: new Date(),
+		payload: {
+			guild: {origin: PEER_ID, id: '100'},
+			channel: {origin: PEER_ID, id: '300'},
+			message: {
+				origin: PEER_ID,
+				id: '400',
+				author: {origin: PEER_ID, id: '500'},
+				deleted_at: '2026-12-14T00:02:00.000Z',
+			},
+		},
+		sign: (bytes) => signFederationBytes(bytes, keyPair.privateKey),
+	});
+}
+
 class FakeRemoteRepository implements IFederationRemoteRepository {
 	private readonly mappings = new Map<string, bigint>();
 	generated = 0;
@@ -105,6 +148,10 @@ class FakeRemoteRepository implements IFederationRemoteRepository {
 
 	async getLocalId(origin: string, entityType: FederationEntityType, remoteId: string): Promise<bigint | null> {
 		return this.mappings.get(this.key(origin, entityType, remoteId)) ?? null;
+	}
+
+	setLocalId(origin: string, entityType: FederationEntityType, remoteId: string, localId: bigint): void {
+		this.mappings.set(this.key(origin, entityType, remoteId), localId);
 	}
 
 	async getOrCreateLocalId(
@@ -144,6 +191,8 @@ class FakeUserRepository {
 class FakeChannelRepository {
 	channel: Channel | null;
 	upserted: Array<MessageRow> = [];
+	deleted: Array<{channelId: ChannelID; messageId: bigint; authorId: UserID}> = [];
+	private readonly messagesById = new Map<string, Message>();
 
 	constructor(channel: Channel | null) {
 		this.channel = channel;
@@ -153,10 +202,23 @@ class FakeChannelRepository {
 		findUnique: async (_channelId: ChannelID): Promise<Channel | null> => this.channel,
 	};
 
+	private messageKey(channelId: ChannelID, messageId: bigint): string {
+		return `${channelId.toString()}\u0000${messageId.toString()}`;
+	}
+
 	readonly messages = {
+		getMessage: async (channelId: ChannelID, messageId: bigint): Promise<Message | null> => {
+			return this.messagesById.get(this.messageKey(channelId, messageId)) ?? null;
+		},
 		upsertMessage: async (row: MessageRow): Promise<Message> => {
 			this.upserted.push(row);
-			return new Message(row);
+			const message = new Message(row);
+			this.messagesById.set(this.messageKey(row.channel_id, row.message_id), message);
+			return message;
+		},
+		deleteMessage: async (channelId: ChannelID, messageId: bigint, authorId: UserID): Promise<void> => {
+			this.deleted.push({channelId, messageId, authorId});
+			this.messagesById.delete(this.messageKey(channelId, messageId));
 		},
 	};
 }
@@ -177,9 +239,19 @@ class FakeMirrorService implements IFederationMirrorService {
 
 class FakeDispatcher implements FederationMessageDispatcher {
 	dispatched: Array<{channel: Channel; message: Message; origin: string}> = [];
+	updated: Array<{channel: Channel; message: Message; origin: string}> = [];
+	deleted: Array<{channel: Channel; message: Message; origin: string}> = [];
 
 	async dispatchMessageCreate(params: {channel: Channel; message: Message; origin: string}): Promise<void> {
 		this.dispatched.push(params);
+	}
+
+	async dispatchMessageUpdate(params: {channel: Channel; message: Message; origin: string}): Promise<void> {
+		this.updated.push(params);
+	}
+
+	async dispatchMessageDelete(params: {channel: Channel; message: Message; origin: string}): Promise<void> {
+		this.deleted.push(params);
 	}
 }
 
@@ -349,5 +421,55 @@ describe('FederationApplyService', () => {
 		expect(result).toEqual({ok: true});
 		expect(channelRepository.upserted).toHaveLength(0);
 		expect(dispatcher.dispatched).toHaveLength(0);
+	});
+
+	it('applies edits to a previously federated message', async () => {
+		const {service, channelRepository, dispatcher} = buildService(buildConfig());
+		await service.applyMessageCreate(buildEvent());
+
+		const result = await service.applyMessageEdit(buildMessageEditEvent());
+
+		expect(result).toEqual({ok: true});
+		expect(channelRepository.upserted).toHaveLength(2);
+		const edited = channelRepository.upserted[1]!;
+		expect(edited.content).toBe('adios');
+		expect(edited.edited_timestamp?.toISOString()).toBe('2026-12-14T00:01:00.000Z');
+		expect(dispatcher.updated).toHaveLength(1);
+		expect(dispatcher.updated[0]!.message.content).toBe('adios');
+	});
+
+	it('rejects edits whose author does not match the stored message', async () => {
+		const {service, remoteRepository, channelRepository} = buildService(buildConfig());
+		await service.applyMessageCreate(buildEvent());
+		remoteRepository.setLocalId(PEER_ID, 'user', '501', 777n);
+
+		const result = await service.applyMessageEdit(buildMessageEditEvent({authorId: '501'}));
+
+		expect(result).toEqual({ok: false, reason: 'author_mismatch'});
+		expect(channelRepository.upserted).toHaveLength(1);
+	});
+
+	it('deletes a previously federated message', async () => {
+		const {service, channelRepository, dispatcher} = buildService(buildConfig());
+		await service.applyMessageCreate(buildEvent());
+		const messageId = channelRepository.upserted[0]!.message_id;
+
+		const result = await service.applyMessageDelete(buildMessageDeleteEvent());
+
+		expect(result).toEqual({ok: true});
+		expect(channelRepository.deleted).toHaveLength(1);
+		expect(channelRepository.deleted[0]!.messageId).toBe(messageId);
+		expect(dispatcher.deleted).toHaveLength(1);
+		expect(dispatcher.deleted[0]!.message.id).toBe(messageId);
+	});
+
+	it('rejects edit events whose origin does not match the envelope', async () => {
+		const {service, channelRepository} = buildService(buildConfig());
+		await service.applyMessageCreate(buildEvent());
+
+		const result = await service.applyMessageEdit(buildMessageEditEvent({origin: 'other.example.org'}));
+
+		expect(result).toEqual({ok: false, reason: 'origin_mismatch'});
+		expect(channelRepository.upserted).toHaveLength(1);
 	});
 });
