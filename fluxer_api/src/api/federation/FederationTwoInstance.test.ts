@@ -49,10 +49,12 @@ import type {Guild} from '@app/api/models/Guild';
 import type {GuildMember} from '@app/api/models/GuildMember';
 import {Message} from '@app/api/models/Message';
 import type {User} from '@app/api/models/User';
+import {server} from '@app/api/test/msw/server';
 import type {UserRepository} from '@app/api/user/repositories/UserRepository';
 import {ChannelTypes, MessageTypes} from '@fluxer/constants/src/ChannelConstants';
 import type {GuildResponse} from '@fluxer/schema/src/domains/guild/GuildResponseSchemas';
-import {afterEach, describe, expect, it} from 'vitest';
+import {http, passthrough} from 'msw';
+import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 
 const ANCHOR_CHANNEL_ID = createChannelID(200n);
 const ANCHOR_GUILD_ID = createGuildID(100n);
@@ -68,6 +70,10 @@ const NOOP_LOGGER = {
 };
 
 const cleanupFns: Array<() => Promise<void>> = [];
+
+beforeEach(() => {
+	server.use(http.post(/^http:\/\/127\.0\.0\.1:\d+\/federation\/v1\/events$/, () => passthrough()));
+});
 
 afterEach(async () => {
 	const fns = cleanupFns.splice(0);
@@ -450,7 +456,12 @@ function startReceiverServer(port: number, incoming: FederationIncomingService):
 			origin: String(request.headers['x-fluxer-origin'] ?? ''),
 		};
 		const result = await incoming.receive(body, headers);
-		const status = result.ok ? 202 : result.reason === 'unknown_origin' ? 403 : 422;
+		let status = 422;
+		if (result.ok) {
+			status = 202;
+		} else if (result.reason === 'unknown_origin') {
+			status = 403;
+		}
 		response.writeHead(status, {'content-type': 'application/json'});
 		response.end(JSON.stringify(result));
 	});

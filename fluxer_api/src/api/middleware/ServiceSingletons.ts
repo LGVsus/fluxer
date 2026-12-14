@@ -152,8 +152,8 @@ export const getFederationOutboxService = singleton(() => {
 	});
 });
 export const getFederationInboxRepository = singleton(() => new FederationInboxRepository());
-export const getFederationRemoteRepository = singleton(() => new FederationRemoteRepository());
-export const getFederationMirrorService = singleton(
+const getFederationRemoteRepository = singleton(() => new FederationRemoteRepository());
+const getFederationMirrorService = singleton(
 	() =>
 		new FederationMirrorService({
 			config: getFederationConfig(),
@@ -165,7 +165,7 @@ export const getFederationMirrorService = singleton(
 			logger: Logger,
 		}),
 );
-export const getFederationApplyService = singleton(
+const getFederationApplyService = singleton(
 	() =>
 		new FederationApplyService({
 			config: getFederationConfig(),

@@ -36,7 +36,7 @@ export interface FederationConfig {
 	retryMaxMs: number;
 }
 
-export interface FederationPeerConfigInput {
+interface FederationPeerConfigInput {
 	instance_id: string;
 	base_url: string;
 	public_key: string;
@@ -156,7 +156,8 @@ function parseUserIds(raw: string | undefined): Array<UserID> {
 		if (!USER_ID_PATTERN.test(userId)) {
 			throw new Error(`FLUXER_FEDERATION_MIRROR_LOCAL_USER_IDS contains an invalid user id: ${userId}`);
 		}
-		if (seen.has(userId)) throw new Error(`FLUXER_FEDERATION_MIRROR_LOCAL_USER_IDS contains duplicate user id ${userId}`);
+		if (seen.has(userId))
+			throw new Error(`FLUXER_FEDERATION_MIRROR_LOCAL_USER_IDS contains duplicate user id ${userId}`);
 		seen.add(userId);
 		userIds.push(createUserID(BigInt(userId)));
 	}
@@ -250,8 +251,4 @@ let cachedConfig: FederationConfig | null = null;
 export function getFederationConfig(): FederationConfig {
 	cachedConfig ??= loadFederationConfig();
 	return cachedConfig;
-}
-
-export function resetFederationConfigForTesting(): void {
-	cachedConfig = null;
 }

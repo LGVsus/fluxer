@@ -3,7 +3,7 @@
 import type {KeyObject} from 'node:crypto';
 import {sha256Tagged, verifyFederationBytes} from './FederationCrypto.ts';
 
-export const FEDERATION_PROTOCOL_VERSION = 1;
+const FEDERATION_PROTOCOL_VERSION = 1;
 export const DEFAULT_FEDERATION_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 const EVENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
@@ -12,11 +12,11 @@ const TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
 const HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
 const SIGNATURE_PATTERN = /^ed25519:[A-Za-z0-9_-]+={0,2}$/;
 
-export type JsonValue = string | number | boolean | null | Array<JsonValue> | {[key: string]: JsonValue};
-export type FederationEventPayload = Record<string, JsonValue>;
+type JsonValue = string | number | boolean | null | Array<JsonValue> | {[key: string]: JsonValue};
+type FederationEventPayload = Record<string, JsonValue>;
 export type FederationEventType = 'message.create' | 'message.edit' | 'message.delete';
 
-export interface UnsignedFederationEvent {
+interface UnsignedFederationEvent {
 	v: 1;
 	event_id: string;
 	origin: string;
@@ -63,7 +63,7 @@ export type FederationEventErrorCode =
 	| 'invalid_prev_hash'
 	| 'invalid_signature';
 
-export type FederationEventVerificationFailureReason =
+type FederationEventVerificationFailureReason =
 	| 'invalid_event'
 	| 'payload_hash_mismatch'
 	| 'clock_skew'
@@ -90,7 +90,7 @@ export class FederationEventError extends Error {
 	}
 }
 
-export function isFederationEventType(value: string): value is FederationEventType {
+function isFederationEventType(value: string): value is FederationEventType {
 	return value === 'message.create' || value === 'message.edit' || value === 'message.delete';
 }
 
@@ -225,7 +225,7 @@ function toSignedEvent(event: SignedFederationEvent): SignedFederationEvent {
 	return {...toUnsignedEvent(event), signature: event.signature};
 }
 
-export function federationEventSigningBytes(event: UnsignedFederationEvent | SignedFederationEvent): Uint8Array {
+function federationEventSigningBytes(event: UnsignedFederationEvent | SignedFederationEvent): Uint8Array {
 	return Buffer.from(canonicalizeJson(toUnsignedEvent(event)), 'utf8');
 }
 

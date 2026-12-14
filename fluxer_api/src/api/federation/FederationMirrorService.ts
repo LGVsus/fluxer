@@ -16,6 +16,7 @@ import type {ChannelRow, PermissionOverwrite} from '@app/api/database/types/Chan
 import type {GuildMemberRow, GuildRoleRow, GuildRow} from '@app/api/database/types/GuildTypes';
 import type {FederationConfig} from '@app/api/federation/FederationConfig';
 import type {IFederationRemoteRepository} from '@app/api/federation/FederationRemoteRepository';
+import {stripControlCharacters} from '@app/api/federation/FederationStrings';
 import type {GuildRepository} from '@app/api/guild/repositories/GuildRepository';
 import type {IGatewayService} from '@app/api/infrastructure/IGatewayService';
 import type {Channel} from '@app/api/models/Channel';
@@ -188,7 +189,7 @@ function buildEveryoneRoleRow(guildId: GuildID): GuildRoleRow {
 
 function normalizeRemoteRoleName(raw: string, remoteId: string, isEveryone: boolean): string {
 	if (isEveryone) return '@everyone';
-	const candidate = raw.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+	const candidate = stripControlCharacters(raw).trim();
 	return (candidate.length > 0 ? candidate : `role-${remoteId}`).slice(0, MAX_ROLE_NAME_LENGTH);
 }
 

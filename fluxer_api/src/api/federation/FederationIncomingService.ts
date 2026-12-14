@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import type {FederationInboxRow} from '@app/api/database/types/FederationTypes';
 import type {FederationConfig} from './FederationConfig';
 import {type SignedFederationEvent, verifyFederationEvent} from './FederationEvent';
 import type {IFederationInboxCursor} from './FederationInboxCursor';
 import type {IFederationInboxRepository} from './FederationInboxRepository';
 import {federationIncomingTotal} from './FederationMetrics';
-import type {FederationInboxRow} from '@app/api/database/types/FederationTypes';
 
 export interface FederationIncomingHeaders {
 	keyId: string;
@@ -30,7 +30,7 @@ const NOOP_CURSOR: IFederationInboxCursor = {
 	async setLastSeq() {},
 };
 
-export interface IFederationIncomingService {
+interface IFederationIncomingService {
 	receive(event: unknown, headers: FederationIncomingHeaders): Promise<FederationIncomingResult>;
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {getFederationIncomingService} from '@app/api/middleware/ServiceSingletons';
 import {RateLimitMiddleware} from '@app/api/middleware/RateLimitMiddleware';
+import {getFederationIncomingService} from '@app/api/middleware/ServiceSingletons';
 import {RateLimitConfigs} from '@app/api/RateLimitConfig';
 import type {HonoApp} from '@app/api/types/HonoEnv';
 

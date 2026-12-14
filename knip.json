@@ -6,11 +6,12 @@
 	"ignoreFiles": [
 		"fluxer_admin/src/styles/app.css",
 		"fluxer_admin/static/htmx.min.js",
+		"fluxer_api/vitest.federation.config.ts",
 		"fluxer_app/inline_scripts/*.js",
-		"fluxer_app_proxy/src/routes/instance_brand_preboot.js",
-		"fluxer_app_proxy/src/routes/saturation_preboot.js",
 		"fluxer_app/src/features/voice/utils/camera-effects/models/selfie_segmentation_256x256.d.onnx.ts",
-		"fluxer_app/src/media/images/*.d.svg.ts"
+		"fluxer_app/src/media/images/*.d.svg.ts",
+		"fluxer_app_proxy/src/routes/instance_brand_preboot.js",
+		"fluxer_app_proxy/src/routes/saturation_preboot.js"
 	],
 	"ignoreIssues": {
 		"fluxer_api/src/api/infrastructure/activity/Contract.generated.ts": ["exports", "types"],

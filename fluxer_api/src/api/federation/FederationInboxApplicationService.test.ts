@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import type {FederationInboxRow} from '@app/api/database/types/FederationTypes';
 import type {FederationApplyResult, IFederationApplyService} from '@app/api/federation/FederationApplyService';
 import {generateFederationKeyPair, signFederationBytes} from '@app/api/federation/FederationCrypto';
 import {createFederationEvent, type SignedFederationEvent} from '@app/api/federation/FederationEvent';
 import {FederationInboxApplicationService} from '@app/api/federation/FederationInboxApplicationService';
 import type {IFederationInboxRepository} from '@app/api/federation/FederationInboxRepository';
-import type {FederationInboxRow} from '@app/api/database/types/FederationTypes';
 import {describe, expect, it} from 'vitest';
 
 const PEER_ID = 'chat-b.example.org';
@@ -107,9 +107,7 @@ describe('FederationInboxApplicationService', () => {
 		await service.apply(buildEvent());
 
 		expect(repository.applied).toHaveLength(0);
-		expect(repository.rejected).toEqual([
-			{origin: PEER_ID, eventId: 'event-1', reason: 'invalid_payload'},
-		]);
+		expect(repository.rejected).toEqual([{origin: PEER_ID, eventId: 'event-1', reason: 'invalid_payload'}]);
 	});
 
 	it('rejects unsupported event types without calling the apply service', async () => {
@@ -120,9 +118,7 @@ describe('FederationInboxApplicationService', () => {
 		await service.apply(buildEvent({type: 'message.delete'}));
 
 		expect(applyService.calls).toBe(0);
-		expect(repository.rejected).toEqual([
-			{origin: PEER_ID, eventId: 'event-1', reason: 'unsupported_event_type'},
-		]);
+		expect(repository.rejected).toEqual([{origin: PEER_ID, eventId: 'event-1', reason: 'unsupported_event_type'}]);
 	});
 
 	it('does nothing when the inbox row is not received', async () => {

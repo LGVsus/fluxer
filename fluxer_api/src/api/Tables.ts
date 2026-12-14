@@ -1424,10 +1424,7 @@ export const FederationInbox = defineTable<FederationInboxRow, 'origin' | 'event
 	partitionKey: ['origin'],
 	defaultTtlSeconds: seconds('30 days'),
 });
-export const FederationRemoteEntities = defineTable<
-	FederationRemoteEntityRow,
-	'origin' | 'entity_type' | 'remote_id'
->({
+export const FederationRemoteEntities = defineTable<FederationRemoteEntityRow, 'origin' | 'entity_type' | 'remote_id'>({
 	name: 'federation_remote_entities',
 	columns: FEDERATION_REMOTE_ENTITY_COLUMNS,
 	primaryKey: ['origin', 'entity_type', 'remote_id'],

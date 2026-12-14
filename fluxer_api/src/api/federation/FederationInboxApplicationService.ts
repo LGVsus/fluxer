@@ -21,7 +21,7 @@ export class FederationInboxApplicationService {
 	async apply(event: SignedFederationEvent): Promise<void> {
 		try {
 			const existing = await this.repository.get(event.origin, event.event_id);
-			if (!existing || existing.status !== 'received') {
+			if (existing?.status !== 'received') {
 				return;
 			}
 			if (event.type !== 'message.create') {

@@ -11,6 +11,7 @@ import {
 } from '@app/api/federation/FederationEvent';
 import {federationOutboxTotal} from '@app/api/federation/FederationMetrics';
 import type {IFederationOutboxRepository} from '@app/api/federation/FederationOutboxRepository';
+import {stripControlCharacters} from '@app/api/federation/FederationStrings';
 import type {IFederationTransport} from '@app/api/federation/FederationTransport';
 import type {Channel} from '@app/api/models/Channel';
 import type {Message} from '@app/api/models/Message';
@@ -125,7 +126,7 @@ function clampInteger(value: number, min: number, max: number): number {
 
 function normalizeRoleName(raw: string, remoteId: string, isEveryone: boolean): string {
 	if (isEveryone) return '@everyone';
-	const candidate = raw.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+	const candidate = stripControlCharacters(raw).trim();
 	return (candidate.length > 0 ? candidate : `role-${remoteId}`).slice(0, MAX_FEDERATION_ROLE_NAME_LENGTH);
 }
 

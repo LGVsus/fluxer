@@ -10546,7 +10546,7 @@
 				}
 			],
 			"primary_key": "((origin), event_id)",
-			"options": "CLUSTERING ORDER BY (event_id ASC)"
+			"options": "CLUSTERING ORDER BY (event_id ASC) AND default_time_to_live = 2592000"
 		},
 		{
 			"name": "federation_remote_entities",

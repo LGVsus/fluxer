@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type {SignedFederationEvent} from '@app/api/federation/FederationEvent';
 import {getFederationConfig} from '@app/api/federation/FederationConfig';
+import type {SignedFederationEvent} from '@app/api/federation/FederationEvent';
 import {
 	getFederationInboxApplicationService,
 	getFederationInboxRepository,

@@ -20,6 +20,7 @@ import type {
 	IFederationMirrorService,
 } from '@app/api/federation/FederationMirrorService';
 import type {IFederationRemoteRepository} from '@app/api/federation/FederationRemoteRepository';
+import {stripControlCharacters} from '@app/api/federation/FederationStrings';
 import type {Channel} from '@app/api/models/Channel';
 import type {Message} from '@app/api/models/Message';
 import type {UserRepository} from '@app/api/user/repositories/UserRepository';
@@ -151,9 +152,7 @@ function readPermissionBits(value: unknown): bigint | null {
 
 function normalizeRoleName(value: unknown, remoteId: string, isEveryone: boolean): string {
 	if (isEveryone) return '@everyone';
-	const candidate = readOptionalString(value, MAX_ROLE_NAME_LENGTH)
-		?.replace(/[\u0000-\u001F\u007F]/g, '')
-		.trim();
+	const candidate = stripControlCharacters(readOptionalString(value, MAX_ROLE_NAME_LENGTH) ?? '').trim();
 	return (candidate && candidate.length > 0 ? candidate : `role-${remoteId}`).slice(0, MAX_ROLE_NAME_LENGTH);
 }
 

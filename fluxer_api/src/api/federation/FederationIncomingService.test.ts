@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import type {FederationInboxRow} from '@app/api/database/types/FederationTypes';
 import type {FederationConfig} from '@app/api/federation/FederationConfig';
 import {generateFederationKeyPair, signFederationBytes} from '@app/api/federation/FederationCrypto';
 import {createFederationEvent} from '@app/api/federation/FederationEvent';
 import type {IFederationInboxRepository} from '@app/api/federation/FederationInboxRepository';
 import {FederationIncomingService} from '@app/api/federation/FederationIncomingService';
-import type {FederationInboxRow} from '@app/api/database/types/FederationTypes';
 import {describe, expect, it} from 'vitest';
 
 const PEER_ID = 'chat-b.example.org';
