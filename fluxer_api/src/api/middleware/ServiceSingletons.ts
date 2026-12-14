@@ -6,6 +6,7 @@ import {AdminApiKeyRepository} from '@app/api/admin/repositories/AdminApiKeyRepo
 import {AdminArchiveRepository} from '@app/api/admin/repositories/AdminArchiveRepository';
 import {AdminApiKeyService} from '@app/api/admin/services/AdminApiKeyService';
 import {AdminArchiveService} from '@app/api/admin/services/AdminArchiveService';
+import {createGuildID} from '@app/api/BrandedTypes';
 import {Config} from '@app/api/Config';
 import {ChannelRepository} from '@app/api/channel/ChannelRepository';
 import {AttachmentUploadTraceRepository} from '@app/api/channel/repositories/message/AttachmentUploadTraceRepository';
@@ -16,6 +17,18 @@ import {DonationRepository} from '@app/api/donation/DonationRepository';
 import {createEmailProvider} from '@app/api/email/EmailProviderFactory';
 import {EnforcementDecisionRepository} from '@app/api/enforcement/EnforcementDecisionRepository';
 import {FavoriteMemeRepository} from '@app/api/favorite_meme/FavoriteMemeRepository';
+import {FederationApplyService} from '@app/api/federation/FederationApplyService';
+import {getFederationConfig} from '@app/api/federation/FederationConfig';
+import {FederationInboxApplicationService} from '@app/api/federation/FederationInboxApplicationService';
+import {FederationInboxCursor} from '@app/api/federation/FederationInboxCursor';
+import {FederationInboxRepository} from '@app/api/federation/FederationInboxRepository';
+import {FederationIncomingService} from '@app/api/federation/FederationIncomingService';
+import {GatewayFederationMessageDispatcher} from '@app/api/federation/FederationMessageGatewayDispatcher';
+import {FederationMirrorService} from '@app/api/federation/FederationMirrorService';
+import {FederationOutboxRepository} from '@app/api/federation/FederationOutboxRepository';
+import {FederationOutboxService} from '@app/api/federation/FederationOutboxService';
+import {FederationRemoteRepository} from '@app/api/federation/FederationRemoteRepository';
+import {HttpFederationTransport} from '@app/api/federation/FederationTransport';
 import {GatewayRequestService} from '@app/api/gateway/GatewayRequestService';
 import {createNatsGifProvider} from '@app/api/gif/NatsGifProvider';
 import {GuildAuditLogService} from '@app/api/guild/GuildAuditLogService';
@@ -116,6 +129,68 @@ import {RateLimitService} from '@pkgs/rate_limit/src/RateLimitService';
 import type {IVirusScanService} from '@pkgs/virus_scan/src/IVirusScanService';
 
 export const getUserRepository = singleton(() => new UserRepository(getKVClient()));
+export const getFederationOutboxService = singleton(() => {
+	const config = getFederationConfig();
+	return new FederationOutboxService({
+		config,
+		repository: new FederationOutboxRepository(),
+		kv: getKVClient(),
+		transport: new HttpFederationTransport({timeoutMs: config.timeoutMs, keyId: config.keyId}),
+		logger: Logger,
+		listGuildRoles: async (guildId) => {
+			const roles = await getGuildRepository().listRoles(createGuildID(BigInt(guildId)));
+			return roles.map((role) => ({
+				id: role.id,
+				name: role.name,
+				permissions: role.permissions,
+				position: role.position,
+				color: role.color,
+				isHoisted: role.isHoisted,
+				isMentionable: role.isMentionable,
+			}));
+		},
+	});
+});
+export const getFederationInboxRepository = singleton(() => new FederationInboxRepository());
+export const getFederationRemoteRepository = singleton(() => new FederationRemoteRepository());
+export const getFederationMirrorService = singleton(
+	() =>
+		new FederationMirrorService({
+			config: getFederationConfig(),
+			remoteRepository: getFederationRemoteRepository(),
+			guildRepository: getGuildRepository(),
+			channelRepository: getChannelRepository(),
+			gatewayService: getGatewayService(),
+			generateId: () => getSnowflakeService().generate(),
+			logger: Logger,
+		}),
+);
+export const getFederationApplyService = singleton(
+	() =>
+		new FederationApplyService({
+			config: getFederationConfig(),
+			remoteRepository: getFederationRemoteRepository(),
+			userRepository: getUserRepository(),
+			channelRepository: getChannelRepository(),
+			messageDispatcher: new GatewayFederationMessageDispatcher(getGatewayService()),
+			mirrorService: getFederationMirrorService(),
+			generateId: () => getSnowflakeService().generate(),
+			logger: Logger,
+		}),
+);
+export const getFederationInboxApplicationService = singleton(
+	() => new FederationInboxApplicationService(getFederationInboxRepository(), getFederationApplyService(), Logger),
+);
+export const getFederationIncomingService = singleton(() => {
+	const config = getFederationConfig();
+	return new FederationIncomingService(
+		config,
+		getFederationInboxRepository(),
+		Logger,
+		(event) => getFederationInboxApplicationService().apply(event),
+		new FederationInboxCursor(getKVClient()),
+	);
+});
 export const getGuildRepository = singleton(() => new GuildRepository());
 export const getChannelRepository = singleton(() => new ChannelRepository());
 export const getInviteRepository = singleton(() => new InviteRepository());

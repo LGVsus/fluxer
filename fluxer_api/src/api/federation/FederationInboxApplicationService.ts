@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import type {IFederationApplyService} from '@app/api/federation/FederationApplyService';
+import type {SignedFederationEvent} from '@app/api/federation/FederationEvent';
+import type {IFederationInboxRepository} from '@app/api/federation/FederationInboxRepository';
+import {federationAppliedTotal} from '@app/api/federation/FederationMetrics';
+
+export interface FederationApplyLogger {
+	warn(obj: unknown, message?: string): void;
+}
+
+const NOOP_LOGGER: FederationApplyLogger = {warn() {}};
+
+export class FederationInboxApplicationService {
+	constructor(
+		private readonly repository: IFederationInboxRepository,
+		private readonly applyService: IFederationApplyService,
+		private readonly logger: FederationApplyLogger = NOOP_LOGGER,
+	) {}
+
+	async apply(event: SignedFederationEvent): Promise<void> {
+		try {
+			const existing = await this.repository.get(event.origin, event.event_id);
+			if (!existing || existing.status !== 'received') {
+				return;
+			}
+			if (event.type !== 'message.create') {
+				await this.repository.markRejected(event.origin, event.event_id, 'unsupported_event_type');
+				federationAppliedTotal.inc('result="rejected"');
+				return;
+			}
+			const result = await this.applyService.applyMessageCreate(event);
+			if (!result.ok) {
+				await this.repository.markRejected(event.origin, event.event_id, result.reason);
+				federationAppliedTotal.inc('result="rejected"');
+				return;
+			}
+			await this.repository.markApplied(event.origin, event.event_id, new Date());
+			federationAppliedTotal.inc('result="applied"');
+		} catch (error) {
+			this.logger.warn(
+				{err: error, eventId: event.event_id, origin: event.origin},
+				'Failed to apply federation inbox event',
+			);
+			await this.repository.markRejected(event.origin, event.event_id, 'apply_failed');
+			federationAppliedTotal.inc('result="failed"');
+		}
+	}
+}

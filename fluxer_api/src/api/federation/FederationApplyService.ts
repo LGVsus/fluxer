@@ -1,0 +1,427 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import {
+	type ChannelID,
+	createChannelID,
+	createMessageID,
+	createUserID,
+	type MessageID,
+	type UserID,
+} from '@app/api/BrandedTypes';
+import type {ChannelRepository} from '@app/api/channel/ChannelRepository';
+import type {MessageRow} from '@app/api/database/types/MessageTypes';
+import {EMPTY_USER_ROW, type UserRow} from '@app/api/database/types/UserTypes';
+import type {FederationConfig} from '@app/api/federation/FederationConfig';
+import {sha256Hex} from '@app/api/federation/FederationCrypto';
+import type {SignedFederationEvent} from '@app/api/federation/FederationEvent';
+import type {
+	FederationOverwriteSnapshot,
+	FederationRoleSnapshot,
+	IFederationMirrorService,
+} from '@app/api/federation/FederationMirrorService';
+import type {IFederationRemoteRepository} from '@app/api/federation/FederationRemoteRepository';
+import type {Channel} from '@app/api/models/Channel';
+import type {Message} from '@app/api/models/Message';
+import type {UserRepository} from '@app/api/user/repositories/UserRepository';
+import {ALL_PERMISSIONS, MessageTypes} from '@fluxer/constants/src/ChannelConstants';
+import {MAX_MESSAGE_LENGTH_PREMIUM} from '@fluxer/constants/src/LimitConstants';
+import {THREAD_PERMISSIONS} from '@fluxer/constants/src/ThreadPermissionUtils';
+import {createSnowflake} from '@fluxer/snowflake/src/Snowflake';
+import * as BucketUtils from '@fluxer/snowflake/src/SnowflakeBuckets';
+
+const REMOTE_IDENTIFIER_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+const MAX_REMOTE_USERNAME_LENGTH = 32;
+const MAX_FEDERATION_ROLES = 250;
+const MAX_FEDERATION_OVERWRITES = 100;
+const MAX_ROLE_NAME_LENGTH = 100;
+const MAX_ROLE_POSITION = 9999;
+const MAX_ROLE_COLOR = 0xffffff;
+const PERMISSION_MASK = ALL_PERMISSIONS | THREAD_PERMISSIONS;
+
+export interface FederationApplyLogger {
+	warn(obj: unknown, message?: string): void;
+}
+
+const NOOP_LOGGER: FederationApplyLogger = {warn() {}};
+
+export interface FederationMessageDispatcher {
+	dispatchMessageCreate(params: {channel: Channel; message: Message; origin: string}): Promise<void>;
+}
+
+export interface FederationApplyServiceDeps {
+	config: FederationConfig;
+	remoteRepository: IFederationRemoteRepository;
+	userRepository: Pick<UserRepository, 'create' | 'findUnique'>;
+	channelRepository: Pick<ChannelRepository, 'channelData' | 'messages'>;
+	messageDispatcher: FederationMessageDispatcher;
+	mirrorService: IFederationMirrorService;
+	generateId: () => Promise<bigint>;
+	logger?: FederationApplyLogger;
+}
+
+export type FederationApplyResult = {ok: true} | {ok: false; reason: string};
+
+export interface IFederationApplyService {
+	applyMessageCreate(event: SignedFederationEvent): Promise<FederationApplyResult>;
+}
+
+interface MessageCreatePayload {
+	guild?: {origin?: unknown; id?: unknown; name?: unknown; roles?: unknown};
+	channel?: {
+		origin?: unknown;
+		id?: unknown;
+		name?: unknown;
+		type?: unknown;
+		permission_overwrites?: unknown;
+	};
+	message?: {
+		origin?: unknown;
+		id?: unknown;
+		author?: {origin?: unknown; id?: unknown; handle?: unknown; display_name?: unknown};
+		content?: unknown;
+		created_at?: unknown;
+	};
+}
+
+interface NormalizedMessageCreate {
+	remoteGuildId: string;
+	remoteChannelId: string;
+	remoteMessageId: string;
+	remoteAuthorId: string;
+	authorHandle: string;
+	authorDisplayName: string | null;
+	guildName: string | null;
+	channelName: string | null;
+	channelType: number | null;
+	roles: Array<FederationRoleSnapshot> | undefined;
+	permissionOverwrites: Array<FederationOverwriteSnapshot> | undefined;
+	content: string;
+	createdAt: Date;
+}
+
+type NormalizedResult = {ok: true; value: NormalizedMessageCreate} | {ok: false; reason: string};
+
+function readIdentifier(value: unknown): string | null {
+	if (typeof value !== 'string') return null;
+	const trimmed = value.trim();
+	if (!REMOTE_IDENTIFIER_PATTERN.test(trimmed)) return null;
+	return trimmed;
+}
+
+function readOrigin(value: unknown, fallback: string): string | null {
+	if (value === undefined || value === null) return fallback;
+	if (typeof value !== 'string' || value !== fallback) return null;
+	return value;
+}
+
+function readOptionalString(value: unknown, maxLength: number): string | null {
+	if (typeof value !== 'string') return null;
+	const trimmed = value.trim();
+	return trimmed.length === 0 ? null : trimmed.slice(0, maxLength);
+}
+
+function readChannelType(value: unknown): number | null {
+	if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) return null;
+	return value;
+}
+
+function readDate(value: unknown, fallback: Date): Date {
+	if (typeof value !== 'string') return fallback;
+	const parsed = new Date(value);
+	return Number.isNaN(parsed.getTime()) ? fallback : parsed;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readInteger(value: unknown, min: number, max: number): number | null {
+	if (typeof value !== 'number' || !Number.isInteger(value)) return null;
+	return Math.min(max, Math.max(min, value));
+}
+
+function readPermissionBits(value: unknown): bigint | null {
+	if (typeof value !== 'string' || !/^[0-9]{1,40}$/.test(value)) return null;
+	try {
+		return BigInt(value) & PERMISSION_MASK;
+	} catch {
+		return null;
+	}
+}
+
+function normalizeRoleName(value: unknown, remoteId: string, isEveryone: boolean): string {
+	if (isEveryone) return '@everyone';
+	const candidate = readOptionalString(value, MAX_ROLE_NAME_LENGTH)
+		?.replace(/[\u0000-\u001F\u007F]/g, '')
+		.trim();
+	return (candidate && candidate.length > 0 ? candidate : `role-${remoteId}`).slice(0, MAX_ROLE_NAME_LENGTH);
+}
+
+function normalizeRoles(value: unknown, remoteGuildId: string): Array<FederationRoleSnapshot> | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const roles = new Map<string, FederationRoleSnapshot>();
+	for (const entry of value.slice(0, MAX_FEDERATION_ROLES)) {
+		if (!isPlainRecord(entry)) continue;
+		const remoteId = readIdentifier(entry.id);
+		if (remoteId === null) continue;
+		const permissions = readPermissionBits(entry.permissions);
+		if (permissions === null) continue;
+		const isEveryone = remoteId === remoteGuildId;
+		roles.set(remoteId, {
+			remoteId,
+			name: normalizeRoleName(entry.name, remoteId, isEveryone),
+			permissions,
+			position: isEveryone ? 0 : (readInteger(entry.position, 0, MAX_ROLE_POSITION) ?? 0),
+			color: isEveryone ? 0 : (readInteger(entry.color, 0, MAX_ROLE_COLOR) ?? 0),
+			hoist: isEveryone ? false : entry.hoist === true,
+			mentionable: isEveryone ? false : entry.mentionable === true,
+		});
+	}
+	return [...roles.values()];
+}
+
+function normalizeOverwrites(value: unknown, remoteGuildId: string): Array<FederationOverwriteSnapshot> | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const overwrites = new Map<string, FederationOverwriteSnapshot>();
+	for (const entry of value.slice(0, MAX_FEDERATION_OVERWRITES)) {
+		if (!isPlainRecord(entry)) continue;
+		const targetId = readIdentifier(entry.id);
+		if (targetId === null) continue;
+		const rawType = entry.type === 0 || entry.type === 1 ? entry.type : null;
+		if (rawType === null) continue;
+		const type = targetId === remoteGuildId ? 0 : rawType;
+		const allow = readPermissionBits(entry.allow);
+		const deny = readPermissionBits(entry.deny);
+		if (allow === null || deny === null) continue;
+		overwrites.set(targetId, {targetId, type, allow, deny});
+	}
+	return [...overwrites.values()];
+}
+
+function buildRemoteUsername(handle: string, origin: string, remoteId: string): string {
+	const localPart = handle.includes('@') ? handle.slice(0, handle.indexOf('@')) : handle;
+	const base = `${localPart}.${origin}`
+		.toLowerCase()
+		.replace(/[^a-z0-9._-]+/g, '.')
+		.replace(/^[._-]+|[._-]+$/g, '');
+	const suffix = sha256Hex(`${origin}\u0000${remoteId}`).slice(0, 8);
+	if (base.length === 0) return `remote.${suffix}`;
+	if (base.length <= MAX_REMOTE_USERNAME_LENGTH) return base;
+	return `${base.slice(0, MAX_REMOTE_USERNAME_LENGTH - suffix.length - 1)}.${suffix}`;
+}
+
+function deriveMessageId(origin: string, remoteMessageId: string, createdAt: Date): bigint | null {
+	const digest = sha256Hex(`message\u0000${origin}\u0000${remoteMessageId}`);
+	const workerId = Number.parseInt(digest.slice(0, 4), 16) % 1024;
+	const sequence = Number.parseInt(digest.slice(4, 8), 16) % 4096;
+	try {
+		return createSnowflake({timestamp: createdAt.getTime(), workerId, sequence});
+	} catch {
+		return null;
+	}
+}
+
+function normalizeMessageCreate(event: SignedFederationEvent, config: FederationConfig): NormalizedResult {
+	const payload = event.payload as unknown as MessageCreatePayload;
+	const remoteGuildId = readIdentifier(payload.guild?.id);
+	if (remoteGuildId === null || !config.guildIds.has(remoteGuildId)) {
+		return {ok: false, reason: 'invalid_payload'};
+	}
+	const remoteChannelId = readIdentifier(payload.channel?.id);
+	if (remoteChannelId === null) {
+		return {ok: false, reason: 'invalid_payload'};
+	}
+	const remoteMessageId = readIdentifier(payload.message?.id);
+	if (remoteMessageId === null) {
+		return {ok: false, reason: 'invalid_payload'};
+	}
+	if (
+		readOrigin(payload.guild?.origin, event.origin) === null ||
+		readOrigin(payload.channel?.origin, event.origin) === null ||
+		readOrigin(payload.message?.origin, event.origin) === null ||
+		readOrigin(payload.message?.author?.origin, event.origin) === null
+	) {
+		return {ok: false, reason: 'origin_mismatch'};
+	}
+	const content = typeof payload.message?.content === 'string' ? payload.message.content.trim() : '';
+	if (content.length === 0 || content.length > MAX_MESSAGE_LENGTH_PREMIUM) {
+		return {ok: false, reason: 'invalid_payload'};
+	}
+	const authorHandle =
+		typeof payload.message?.author?.handle === 'string' && payload.message.author.handle.trim().length > 0
+			? payload.message.author.handle.trim()
+			: `federation_${event.origin}`;
+	const remoteAuthorId = readIdentifier(payload.message?.author?.id) ?? authorHandle;
+	const authorDisplayName =
+		typeof payload.message?.author?.display_name === 'string' && payload.message.author.display_name.trim().length > 0
+			? payload.message.author.display_name.trim()
+			: null;
+	return {
+		ok: true,
+		value: {
+			remoteGuildId,
+			remoteChannelId,
+			remoteMessageId,
+			remoteAuthorId,
+			authorHandle,
+			authorDisplayName,
+			guildName: readOptionalString(payload.guild?.name, 100),
+			channelName: readOptionalString(payload.channel?.name, 100),
+			channelType: readChannelType(payload.channel?.type),
+			roles: normalizeRoles(payload.guild?.roles, remoteGuildId),
+			permissionOverwrites: normalizeOverwrites(payload.channel?.permission_overwrites, remoteGuildId),
+			content,
+			createdAt: readDate(payload.message?.created_at, new Date(event.occurred_at)),
+		},
+	};
+}
+
+export class FederationApplyService implements IFederationApplyService {
+	private readonly logger: FederationApplyLogger;
+
+	constructor(private readonly deps: FederationApplyServiceDeps) {
+		this.logger = deps.logger ?? NOOP_LOGGER;
+	}
+
+	async applyMessageCreate(event: SignedFederationEvent): Promise<FederationApplyResult> {
+		if (!this.deps.config.enabled) {
+			return {ok: false, reason: 'federation_disabled'};
+		}
+		const normalized = normalizeMessageCreate(event, this.deps.config);
+		if (!normalized.ok) {
+			return normalized;
+		}
+		const value = normalized.value;
+		const authorId = await this.ensureRemoteUser(
+			event.origin,
+			value.remoteAuthorId,
+			value.authorHandle,
+			value.authorDisplayName,
+		);
+		let channel: Channel;
+		if (this.deps.config.mirrorGuilds) {
+			const mirror = await this.deps.mirrorService.ensureMirror({
+				origin: event.origin,
+				remoteGuildId: value.remoteGuildId,
+				remoteChannelId: value.remoteChannelId,
+				guildName: value.guildName,
+				channelName: value.channelName,
+				channelType: value.channelType,
+				ownerId: authorId,
+				remoteAuthorId: value.remoteAuthorId,
+				roles: value.roles,
+				permissionOverwrites: value.permissionOverwrites,
+			});
+			channel = mirror.channel;
+		} else {
+			const anchorChannel = await this.resolveAnchorChannel();
+			if (anchorChannel === null) {
+				return this.deps.config.testChannelId === null ? {ok: true} : {ok: false, reason: 'test_channel_unavailable'};
+			}
+			const anchorGuildId = anchorChannel.guildId;
+			if (anchorGuildId === null) {
+				return {ok: false, reason: 'test_channel_not_guild'};
+			}
+			await this.deps.remoteRepository.getOrCreateLocalId(
+				event.origin,
+				'guild',
+				value.remoteGuildId,
+				() => anchorGuildId,
+			);
+			const channelResolution = await this.deps.remoteRepository.getOrCreateLocalId(
+				event.origin,
+				'channel',
+				value.remoteChannelId,
+				() => anchorChannel.id,
+			);
+			const resolvedChannel = await this.deps.channelRepository.channelData.findUnique(
+				createChannelID(channelResolution.localId),
+			);
+			if (!resolvedChannel || resolvedChannel.guildId === null) {
+				return {ok: false, reason: 'local_channel_unavailable'};
+			}
+			channel = resolvedChannel;
+		}
+		const messageResolution = await this.deps.remoteRepository.getOrCreateLocalId(
+			event.origin,
+			'message',
+			value.remoteMessageId,
+			async () =>
+				deriveMessageId(event.origin, value.remoteMessageId, value.createdAt) ?? (await this.deps.generateId()),
+		);
+		const messageId = createMessageID(messageResolution.localId);
+		const row = this.buildMessageRow(channel.id, messageId, authorId, value.content);
+		const message = await this.deps.channelRepository.messages.upsertMessage(row, null, {isInsert: true});
+		await this.deps.messageDispatcher.dispatchMessageCreate({channel, message, origin: event.origin});
+		return {ok: true};
+	}
+
+	private async resolveAnchorChannel(): Promise<Channel | null> {
+		const raw = this.deps.config.testChannelId;
+		if (raw === null) return null;
+		return this.deps.channelRepository.channelData.findUnique(createChannelID(BigInt(raw)));
+	}
+
+	private async ensureRemoteUser(
+		origin: string,
+		remoteAuthorId: string,
+		handle: string,
+		displayName: string | null,
+	): Promise<UserID> {
+		const resolution = await this.deps.remoteRepository.getOrCreateLocalId(origin, 'user', remoteAuthorId, () =>
+			this.deps.generateId(),
+		);
+		const userId = createUserID(resolution.localId);
+		const existing = await this.deps.userRepository.findUnique(userId);
+		if (existing) {
+			return userId;
+		}
+		const row: UserRow = {
+			...EMPTY_USER_ROW,
+			user_id: userId,
+			username: buildRemoteUsername(handle, origin, remoteAuthorId),
+			discriminator: 0,
+			global_name: displayName,
+			bot: false,
+			system: false,
+			flags: 0n,
+			version: 1,
+		};
+		try {
+			await this.deps.userRepository.create(row);
+		} catch (error) {
+			this.logger.warn({err: error, origin, remoteAuthorId}, 'Failed to create federated remote user');
+			throw error;
+		}
+		return userId;
+	}
+
+	private buildMessageRow(channelId: ChannelID, messageId: MessageID, authorId: UserID, content: string): MessageRow {
+		return {
+			channel_id: channelId,
+			bucket: BucketUtils.makeBucket(messageId),
+			message_id: messageId,
+			author_id: authorId,
+			type: MessageTypes.DEFAULT,
+			webhook_id: null,
+			webhook_name: null,
+			webhook_avatar_hash: null,
+			content,
+			edited_timestamp: null,
+			pinned_timestamp: null,
+			flags: 0,
+			mention_everyone: false,
+			mention_users: null,
+			mention_roles: null,
+			mention_channels: null,
+			attachments: null,
+			embeds: null,
+			sticker_items: null,
+			message_reference: null,
+			message_snapshots: null,
+			call: null,
+			has_reaction: false,
+			version: 1,
+		};
+	}
+}

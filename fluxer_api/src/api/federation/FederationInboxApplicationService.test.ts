@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import type {FederationApplyResult, IFederationApplyService} from '@app/api/federation/FederationApplyService';
+import {generateFederationKeyPair, signFederationBytes} from '@app/api/federation/FederationCrypto';
+import {createFederationEvent, type SignedFederationEvent} from '@app/api/federation/FederationEvent';
+import {FederationInboxApplicationService} from '@app/api/federation/FederationInboxApplicationService';
+import type {IFederationInboxRepository} from '@app/api/federation/FederationInboxRepository';
+import type {FederationInboxRow} from '@app/api/database/types/FederationTypes';
+import {describe, expect, it} from 'vitest';
+
+const PEER_ID = 'chat-b.example.org';
+const keyPair = generateFederationKeyPair();
+
+class FakeInboxRepository implements IFederationInboxRepository {
+	applied: Array<{origin: string; eventId: string; appliedAt: Date}> = [];
+	rejected: Array<{origin: string; eventId: string; reason: string}> = [];
+	readonly row: FederationInboxRow = {
+		event_id: 'event-1',
+		origin: PEER_ID,
+		seq: 1n,
+		type: 'message.create',
+		payload: '{}',
+		payload_hash: 'sha256:placeholder',
+		prev_hash: null,
+		signature: 'ed25519:placeholder',
+		key_id: 'key-1',
+		occurred_at: new Date(),
+		received_at: new Date(),
+		status: 'received',
+		error_reason: null,
+		applied_at: null,
+	};
+
+	async insertIfAbsent(): Promise<boolean> {
+		return true;
+	}
+
+	async get(): Promise<FederationInboxRow | null> {
+		return this.row;
+	}
+
+	async listPendingForOrigin(): Promise<Array<FederationInboxRow>> {
+		return [this.row];
+	}
+
+	async markApplied(origin: string, eventId: string, appliedAt: Date): Promise<void> {
+		this.applied.push({origin, eventId, appliedAt});
+	}
+
+	async markRejected(origin: string, eventId: string, reason: string): Promise<void> {
+		this.rejected.push({origin, eventId, reason});
+	}
+}
+
+class FakeApplyService implements IFederationApplyService {
+	calls = 0;
+	constructor(private readonly result: FederationApplyResult = {ok: true}) {}
+
+	async applyMessageCreate(_event: SignedFederationEvent): Promise<FederationApplyResult> {
+		this.calls += 1;
+		return this.result;
+	}
+}
+
+function buildEvent(overrides: {type?: 'message.create' | 'message.edit' | 'message.delete'} = {}) {
+	return createFederationEvent({
+		eventId: 'event-1',
+		origin: PEER_ID,
+		seq: 1,
+		type: overrides.type ?? 'message.create',
+		occurredAt: new Date(),
+		payload: {
+			guild: {origin: PEER_ID, id: '100'},
+			channel: {origin: PEER_ID, id: '300'},
+			message: {
+				origin: PEER_ID,
+				id: '400',
+				author: {origin: PEER_ID, id: '500', handle: `ana@${PEER_ID}`, display_name: 'Ana'},
+				content: 'hola',
+				created_at: new Date().toISOString(),
+			},
+		},
+		sign: (bytes) => signFederationBytes(bytes, keyPair.privateKey),
+	});
+}
+
+describe('FederationInboxApplicationService', () => {
+	it('marks the event applied when the apply service succeeds', async () => {
+		const repository = new FakeInboxRepository();
+		const applyService = new FakeApplyService({ok: true});
+		const service = new FederationInboxApplicationService(repository, applyService);
+
+		await service.apply(buildEvent());
+
+		expect(applyService.calls).toBe(1);
+		expect(repository.applied).toHaveLength(1);
+		expect(repository.rejected).toHaveLength(0);
+	});
+
+	it('marks the event rejected with the apply service reason', async () => {
+		const repository = new FakeInboxRepository();
+		const service = new FederationInboxApplicationService(
+			repository,
+			new FakeApplyService({ok: false, reason: 'invalid_payload'}),
+		);
+
+		await service.apply(buildEvent());
+
+		expect(repository.applied).toHaveLength(0);
+		expect(repository.rejected).toEqual([
+			{origin: PEER_ID, eventId: 'event-1', reason: 'invalid_payload'},
+		]);
+	});
+
+	it('rejects unsupported event types without calling the apply service', async () => {
+		const repository = new FakeInboxRepository();
+		const applyService = new FakeApplyService();
+		const service = new FederationInboxApplicationService(repository, applyService);
+
+		await service.apply(buildEvent({type: 'message.delete'}));
+
+		expect(applyService.calls).toBe(0);
+		expect(repository.rejected).toEqual([
+			{origin: PEER_ID, eventId: 'event-1', reason: 'unsupported_event_type'},
+		]);
+	});
+
+	it('does nothing when the inbox row is not received', async () => {
+		const repository = new FakeInboxRepository();
+		repository.row.status = 'applied';
+		const applyService = new FakeApplyService();
+		const service = new FederationInboxApplicationService(repository, applyService);
+
+		await service.apply(buildEvent());
+
+		expect(applyService.calls).toBe(0);
+		expect(repository.applied).toHaveLength(0);
+		expect(repository.rejected).toHaveLength(0);
+	});
+});
