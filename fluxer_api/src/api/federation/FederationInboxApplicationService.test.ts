@@ -56,6 +56,10 @@ class FakeApplyService implements IFederationApplyService {
 	calls = 0;
 	editCalls = 0;
 	deleteCalls = 0;
+	guildUpdateCalls = 0;
+	guildDeleteCalls = 0;
+	channelUpdateCalls = 0;
+	channelDeleteCalls = 0;
 	constructor(private readonly result: FederationApplyResult = {ok: true}) {}
 
 	async applyMessageCreate(_event: SignedFederationEvent): Promise<FederationApplyResult> {
@@ -74,9 +78,44 @@ class FakeApplyService implements IFederationApplyService {
 		this.deleteCalls += 1;
 		return this.result;
 	}
+
+	async applyGuildUpdate(_event: SignedFederationEvent): Promise<FederationApplyResult> {
+		this.calls += 1;
+		this.guildUpdateCalls += 1;
+		return this.result;
+	}
+
+	async applyGuildDelete(_event: SignedFederationEvent): Promise<FederationApplyResult> {
+		this.calls += 1;
+		this.guildDeleteCalls += 1;
+		return this.result;
+	}
+
+	async applyChannelUpdate(_event: SignedFederationEvent): Promise<FederationApplyResult> {
+		this.calls += 1;
+		this.channelUpdateCalls += 1;
+		return this.result;
+	}
+
+	async applyChannelDelete(_event: SignedFederationEvent): Promise<FederationApplyResult> {
+		this.calls += 1;
+		this.channelDeleteCalls += 1;
+		return this.result;
+	}
 }
 
-function buildEvent(overrides: {type?: 'message.create' | 'message.edit' | 'message.delete'} = {}) {
+function buildEvent(
+	overrides: {
+		type?:
+			| 'message.create'
+			| 'message.edit'
+			| 'message.delete'
+			| 'guild.update'
+			| 'guild.delete'
+			| 'channel.update'
+			| 'channel.delete';
+	} = {},
+) {
 	return createFederationEvent({
 		eventId: 'event-1',
 		origin: PEER_ID,
@@ -134,6 +173,23 @@ describe('FederationInboxApplicationService', () => {
 
 		expect(applyService.editCalls).toBe(1);
 		expect(applyService.deleteCalls).toBe(1);
+		expect(repository.rejected).toHaveLength(0);
+	});
+
+	it('routes guild and channel lifecycle events to their apply methods', async () => {
+		const repository = new FakeInboxRepository();
+		const applyService = new FakeApplyService();
+		const service = new FederationInboxApplicationService(repository, applyService);
+
+		await service.apply(buildEvent({type: 'guild.update'}));
+		await service.apply(buildEvent({type: 'guild.delete'}));
+		await service.apply(buildEvent({type: 'channel.update'}));
+		await service.apply(buildEvent({type: 'channel.delete'}));
+
+		expect(applyService.guildUpdateCalls).toBe(1);
+		expect(applyService.guildDeleteCalls).toBe(1);
+		expect(applyService.channelUpdateCalls).toBe(1);
+		expect(applyService.channelDeleteCalls).toBe(1);
 		expect(repository.rejected).toHaveLength(0);
 	});
 

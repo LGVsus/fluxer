@@ -17,7 +17,6 @@ import {
 	scheduleDeletedChannelFollowerRemoval,
 	withChannelFollowLock,
 } from '@app/api/channel/services/ChannelFollowers';
-import type {FederationOutboxService} from '@app/api/federation/FederationOutboxService';
 import type {ChannelAuthService} from '@app/api/channel/services/channel_data/ChannelAuthService';
 import type {ChannelUtilsService} from '@app/api/channel/services/channel_data/ChannelUtilsService';
 import {dispatchChannelDelete, dispatchDmChannelDelete} from '@app/api/channel/services/group_dm/GroupDmHelpers';
@@ -46,6 +45,7 @@ import {
 	viewerActive,
 } from '@app/api/experiment/ChannelThreadsGate';
 import {resolveExperimentTargeting} from '@app/api/experiment/ExperimentTargeting';
+import type {FederationOutboxService} from '@app/api/federation/FederationOutboxService';
 import type {GuildAuditLogService} from '@app/api/guild/GuildAuditLogService';
 import {mapGuildToGuildResponse} from '@app/api/guild/GuildModel';
 import type {GuildRepository} from '@app/api/guild/repositories/GuildRepository';
