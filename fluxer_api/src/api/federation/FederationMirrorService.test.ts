@@ -15,7 +15,7 @@ import type {
 import type {GuildRepository} from '@app/api/guild/repositories/GuildRepository';
 import type {IGatewayService} from '@app/api/infrastructure/IGatewayService';
 import {Channel} from '@app/api/models/Channel';
-import type {Guild} from '@app/api/models/Guild';
+import {Guild} from '@app/api/models/Guild';
 import type {GuildMember} from '@app/api/models/GuildMember';
 import {GuildRole} from '@app/api/models/GuildRole';
 import {ChannelTypes, DEFAULT_PERMISSIONS, Permissions} from '@fluxer/constants/src/ChannelConstants';
@@ -59,7 +59,7 @@ class FakeGuildRepository {
 
 	async findUnique(guildId: GuildID): Promise<Guild | null> {
 		const row = this.guilds.get(guildId.toString());
-		return row ? ({id: row.guild_id} as unknown as Guild) : null;
+		return row ? new Guild(row) : null;
 	}
 
 	async upsertMember(row: GuildMemberRow): Promise<GuildMember> {
@@ -70,10 +70,21 @@ class FakeGuildRepository {
 	async listRoles(guildId: GuildID): Promise<Array<GuildRole>> {
 		return [...this.roles.values()].filter((role) => role.guild_id === guildId).map((role) => new GuildRole(role));
 	}
+
+	async upsertPartial(guildId: GuildID, patch: Partial<GuildRow>, oldRow: GuildRow): Promise<Guild> {
+		const row = {...oldRow, ...patch, guild_id: guildId};
+		this.guilds.set(guildId.toString(), row);
+		return new Guild(row);
+	}
+
+	async delete(guildId: GuildID): Promise<void> {
+		this.guilds.delete(guildId.toString());
+	}
 }
 
 class FakeChannelRepository {
 	readonly channels = new Map<string, Channel>();
+	readonly deletedMessages: Array<string> = [];
 	markers: Array<string> = [];
 
 	readonly channelData = {
@@ -90,6 +101,18 @@ class FakeChannelRepository {
 			this.channels.set(channel.id.toString(), channel);
 			return channel;
 		},
+		delete: async (channelId: ChannelID): Promise<void> => {
+			this.channels.delete(channelId.toString());
+		},
+		listGuildChannels: async (guildId: GuildID): Promise<Array<Channel>> => {
+			return [...this.channels.values()].filter((channel) => channel.guildId?.toString() === guildId.toString());
+		},
+	};
+
+	readonly messages = {
+		deleteAllChannelMessages: async (channelId: ChannelID): Promise<void> => {
+			this.deletedMessages.push(channelId.toString());
+		},
 	};
 
 	readonly threads = {
@@ -103,6 +126,7 @@ class FakeGatewayService {
 	started: Array<string> = [];
 	reloaded: Array<string> = [];
 	joined: Array<{userId: string; guildId: string}> = [];
+	stopped: Array<string> = [];
 	error: unknown = null;
 
 	async startGuild(guildId: GuildID): Promise<void> {
@@ -118,6 +142,11 @@ class FakeGatewayService {
 	async joinGuild(params: {userId: bigint; guildId: GuildID}): Promise<void> {
 		if (this.error) throw this.error;
 		this.joined.push({userId: params.userId.toString(), guildId: params.guildId.toString()});
+	}
+
+	async stopGuild(guildId: GuildID): Promise<void> {
+		if (this.error) throw this.error;
+		this.stopped.push(guildId.toString());
 	}
 }
 
@@ -154,9 +183,15 @@ function buildService(overrides: Partial<FederationMirrorServiceDeps> = {}) {
 	const service = new FederationMirrorService({
 		config: buildConfig(),
 		remoteRepository: remote,
-		guildRepository: guildRepository as unknown as Pick<GuildRepository, 'findUnique' | 'upsertMember' | 'listRoles'>,
-		channelRepository: channelRepository as unknown as Pick<ChannelRepository, 'channelData' | 'threads'>,
-		gatewayService: gatewayService as unknown as Pick<IGatewayService, 'startGuild' | 'joinGuild' | 'reloadGuild'>,
+		guildRepository: guildRepository as unknown as Pick<
+			GuildRepository,
+			'findUnique' | 'upsertMember' | 'listRoles' | 'upsertPartial' | 'delete'
+		>,
+		channelRepository: channelRepository as unknown as Pick<ChannelRepository, 'channelData' | 'threads' | 'messages'>,
+		gatewayService: gatewayService as unknown as Pick<
+			IGatewayService,
+			'startGuild' | 'joinGuild' | 'reloadGuild' | 'stopGuild'
+		>,
 		generateId: async () => {
 			nextId += 1n;
 			return nextId;
@@ -363,5 +398,100 @@ describe('FederationMirrorService', () => {
 		expect(guildRepository.roles.size).toBe(2);
 		expect(guildRepository.roles.get(modRole.role_id.toString())?.permissions).toBe(Permissions.VIEW_CHANNEL);
 		expect(gatewayService.reloaded).toContain(result.guildId.toString());
+	});
+
+	it('updates the mirror guild name and reloads the gateway', async () => {
+		const {service, guildRepository, gatewayService} = buildService();
+		const {guildId} = await service.ensureMirror({
+			origin: 'chat-b.example.org',
+			remoteGuildId: '100',
+			remoteChannelId: '200',
+			guildName: 'Equipo remoto',
+			channelName: 'General',
+			channelType: ChannelTypes.GUILD_TEXT,
+			ownerId: OWNER_ID,
+		});
+
+		const updated = await service.updateGuild({
+			origin: 'chat-b.example.org',
+			remoteGuildId: '100',
+			guildName: 'Equipo renombrado',
+		});
+
+		expect(updated?.name).toBe('Equipo renombrado');
+		expect(guildRepository.guilds.get(guildId.toString())?.name).toBe('Equipo renombrado');
+		expect(gatewayService.reloaded).toContain(guildId.toString());
+	});
+
+	it('updates and deletes a mirrored channel', async () => {
+		const {service, channelRepository, gatewayService} = buildService();
+		const {channel} = await service.ensureMirror({
+			origin: 'chat-b.example.org',
+			remoteGuildId: '100',
+			remoteChannelId: '200',
+			guildName: 'Equipo remoto',
+			channelName: 'General',
+			channelType: ChannelTypes.GUILD_TEXT,
+			ownerId: OWNER_ID,
+		});
+
+		const updated = await service.updateChannel({
+			origin: 'chat-b.example.org',
+			remoteGuildId: '100',
+			remoteChannelId: '200',
+			channelName: 'Anuncios',
+			channelType: ChannelTypes.GUILD_ANNOUNCEMENT,
+		});
+		expect(updated?.name).toBe('anuncios');
+		expect(updated?.type).toBe(ChannelTypes.GUILD_ANNOUNCEMENT);
+
+		const deleted = await service.deleteChannel({
+			origin: 'chat-b.example.org',
+			remoteGuildId: '100',
+			remoteChannelId: '200',
+		});
+		expect(deleted?.id).toBe(channel.id);
+		expect(channelRepository.channels.has(channel.id.toString())).toBe(false);
+		expect(channelRepository.deletedMessages).toEqual([channel.id.toString()]);
+		expect(gatewayService.reloaded).toContain(channel.guildId!.toString());
+	});
+
+	it('deletes the mirrored guild, its channels and stops the gateway guild', async () => {
+		const {service, guildRepository, channelRepository, gatewayService} = buildService();
+		const {guildId, channel} = await service.ensureMirror({
+			origin: 'chat-b.example.org',
+			remoteGuildId: '100',
+			remoteChannelId: '200',
+			guildName: 'Equipo remoto',
+			channelName: 'General',
+			channelType: ChannelTypes.GUILD_TEXT,
+			ownerId: OWNER_ID,
+		});
+
+		const deleted = await service.deleteGuild({origin: 'chat-b.example.org', remoteGuildId: '100'});
+
+		expect(deleted?.id).toBe(guildId);
+		expect(guildRepository.guilds.has(guildId.toString())).toBe(false);
+		expect(channelRepository.channels.has(channel.id.toString())).toBe(false);
+		expect(channelRepository.deletedMessages).toEqual([channel.id.toString()]);
+		expect(gatewayService.stopped).toEqual([guildId.toString()]);
+	});
+
+	it('returns null when updating or deleting unknown mirrors', async () => {
+		const {service} = buildService();
+
+		expect(
+			await service.updateGuild({origin: 'chat-b.example.org', remoteGuildId: '100', guildName: 'Nuevo'}),
+		).toBeNull();
+		expect(await service.deleteGuild({origin: 'chat-b.example.org', remoteGuildId: '100'})).toBeNull();
+		expect(
+			await service.updateChannel({
+				origin: 'chat-b.example.org',
+				remoteGuildId: '100',
+				remoteChannelId: '200',
+				channelName: 'general',
+				channelType: ChannelTypes.GUILD_TEXT,
+			}),
+		).toBeNull();
 	});
 });

@@ -31,6 +31,14 @@ export class FederationInboxApplicationService {
 				result = await this.applyService.applyMessageEdit(event);
 			} else if (event.type === 'message.delete') {
 				result = await this.applyService.applyMessageDelete(event);
+			} else if (event.type === 'guild.update') {
+				result = await this.applyService.applyGuildUpdate(event);
+			} else if (event.type === 'guild.delete') {
+				result = await this.applyService.applyGuildDelete(event);
+			} else if (event.type === 'channel.update') {
+				result = await this.applyService.applyChannelUpdate(event);
+			} else if (event.type === 'channel.delete') {
+				result = await this.applyService.applyChannelDelete(event);
 			} else {
 				await this.repository.markRejected(event.origin, event.event_id, 'unsupported_event_type');
 				federationAppliedTotal.inc('result="rejected"');

@@ -23,6 +23,7 @@ import type {PermissionOverwrite} from '@app/api/database/types/ChannelTypes';
 import type {GuildRow} from '@app/api/database/types/GuildTypes';
 import {isTainted} from '@app/api/experiment/ChannelThreadsGate';
 import {mapGuildToGuildResponse, mapGuildToPartialResponse} from '@app/api/guild/GuildModel';
+import type {FederationOutboxService} from '@app/api/federation/FederationOutboxService';
 import type {GuildDiscoveryRepository} from '@app/api/guild/repositories/GuildDiscoveryRepository';
 import type {GuildRepository} from '@app/api/guild/repositories/GuildRepository';
 import type {GuildDataHelpers} from '@app/api/guild/services/data/GuildDataHelpers';
@@ -242,6 +243,7 @@ export class GuildOperationsService {
 		private readonly limitConfigService: LimitConfigService,
 		private readonly discoveryRepository: GuildDiscoveryRepository,
 		private readonly workerService: IWorkerService<WorkerTaskName>,
+		private readonly federationOutbox?: Pick<FederationOutboxService, 'enqueueGuildUpdated' | 'enqueueGuildDeleted'>,
 	) {}
 
 	async getGuild(params: {userId: UserID; guildId: GuildID}): Promise<GuildResponse> {
@@ -679,6 +681,11 @@ export class GuildOperationsService {
 			Logger.error({error, guildId}, 'Failed to commit asset changes after successful guild update');
 		}
 		await this.helpers.dispatchGuildUpdate(updatedGuild);
+		if (updatedGuild.name !== currentGuild.name) {
+			void this.federationOutbox?.enqueueGuildUpdated({
+				guild: {id: updatedGuild.id.toString(), name: updatedGuild.name},
+			});
+		}
 		if (featuresChanged) {
 			await emitGuildFeaturesChanged({
 				previous: currentGuild,
@@ -839,6 +846,7 @@ export class GuildOperationsService {
 			}
 			throw error;
 		}
+		void this.federationOutbox?.enqueueGuildDeleted({guildId: guildId.toString()});
 		await this.gatewayService
 			.dispatchGuild({
 				guildId,

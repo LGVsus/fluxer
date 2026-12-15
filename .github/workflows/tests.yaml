@@ -93,6 +93,10 @@ jobs:
         run: |
           "$FLUXER_CI_BIN" ci --step test
 
+      - name: Run federation tests
+        run: |
+          pnpm --filter fluxer_api exec vitest run --config vitest.federation.config.ts
+
   rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

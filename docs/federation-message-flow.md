@@ -249,9 +249,21 @@ Con `FLUXER_FEDERATION_MIRROR_GUILDS=true`, `FederationApplyService` delega en
 - Si el gateway falla, el guild/canal queda creado y el error se registra; el
   mensaje no se pierde.
 - Los miembros locales no reciben asignaciones de roles remotas; conservan
-  `@everyone`. Pendiente: asignación de roles a miembros, actualizaciones de
-  nombre, borrados, overwrites de otros usuarios remotos y política de pertenencia
-  federada.
+  `@everyone`. Pendiente: asignación de roles a miembros, overwrites de otros
+  usuarios remotos y política de pertenencia federada.
+
+## 8.2.1. Actualizaciones y borrados de espejos (Etapa 5)
+
+- `guild.update` actualiza el nombre del guild espejo y recarga el guild en el
+  gateway; después despacha `GUILD_UPDATE`.
+- `channel.update` solo se emite para `GUILD_TEXT`/`GUILD_ANNOUNCEMENT`, actualiza
+  nombre y tipo del canal local y despacha `CHANNEL_UPDATE`.
+- `channel.delete` borra los mensajes y la fila del canal local y despacha
+  `CHANNEL_DELETE`.
+- `guild.delete` borra primero los canales/mensajes del espejo, después la fila del
+  guild y despacha `GUILD_DELETE`; el gateway recibe `stopGuild`.
+- Si el espejo o el mapeo no existen, el evento se acepta como no-op. Los borrados
+  son idempotentes y no eliminan datos de guilds locales no federados.
 
 ---
 
@@ -266,7 +278,9 @@ pnpm --filter fluxer_api exec vitest run --config vitest.federation.config.ts
 - Cada nodo corre en `127.0.0.1` con puerto efímero, clave Ed25519 propia y un servidor `POST /federation/v1/events`.
 - Se usan el outbox, el transporte HTTP, la verificación de firma, el inbox y la orquestación de aplicación reales.
 - Solo se sustituyen los repositorios de almacenamiento, el usuario, el canal y el dispatcher del gateway.
-- Cubre A→B, B→A, duplicados, payload manipulado tras firmar, origen no permitido y creación de guild/canal espejo con miembros locales.
+- Cubre A→B, B→A, duplicados, payload manipulado tras firmar, origen no permitido,
+  creación de guild/canal espejo con miembros locales y actualización/borrado de
+  guild y canal espejo.
 
 Para la prueba con dos instancias completas en un host Docker, incluidos UI,
 Postgres, Valkey, NATS y gateway, sigue

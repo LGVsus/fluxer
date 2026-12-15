@@ -9,6 +9,9 @@ No sustituye a `FederationTwoInstance.test.ts`: esa prueba cubre criptografía,
 firma, envelope, deduplicación y errores sin infraestructura. Esta guía valida el
 flujo real con UI, base de datos, gateway y workers.
 
+Usa [`federation-full-stack-checklist.md`](./federation-full-stack-checklist.md)
+para registrar la ejecución y no dejar casos sin probar.
+
 ## Requisitos
 
 - Linux o macOS con Docker Engine/Desktop y Docker Compose v2.

@@ -17,6 +17,7 @@ import {
 	scheduleDeletedChannelFollowerRemoval,
 	withChannelFollowLock,
 } from '@app/api/channel/services/ChannelFollowers';
+import type {FederationOutboxService} from '@app/api/federation/FederationOutboxService';
 import type {ChannelAuthService} from '@app/api/channel/services/channel_data/ChannelAuthService';
 import type {ChannelUtilsService} from '@app/api/channel/services/channel_data/ChannelUtilsService';
 import {dispatchChannelDelete, dispatchDmChannelDelete} from '@app/api/channel/services/group_dm/GroupDmHelpers';
@@ -186,6 +187,10 @@ export class ChannelOperationsService {
 		private rateLimitService: IRateLimitService,
 		private cacheService: ICacheService,
 		private snowflakeService: ISnowflakeService,
+		private readonly federationOutbox?: Pick<
+			FederationOutboxService,
+			'enqueueChannelUpdated' | 'enqueueChannelDeleted'
+		>,
 	) {}
 
 	private async assertVoiceP2pAssigned(userId: UserID, countryCode: string | null): Promise<void> {
@@ -551,6 +556,12 @@ export class ChannelOperationsService {
 			}
 		}
 		await this.channelUtilsService.dispatchChannelUpdate({channel: updatedChannel, requestCache});
+		if (
+			(updatedChannel.type === ChannelTypes.GUILD_TEXT || updatedChannel.type === ChannelTypes.GUILD_ANNOUNCEMENT) &&
+			(updatedChannel.name !== channel.name || updatedChannel.type !== channel.type)
+		) {
+			void this.federationOutbox?.enqueueChannelUpdated({channel: updatedChannel});
+		}
 		await dispatchThreadEvents(
 			this.gatewayService,
 			guildIdValue,
@@ -708,6 +719,7 @@ export class ChannelOperationsService {
 				);
 			}
 			await this.channelRepository.channelData.delete(channelId, guildId, channel.type);
+			void this.federationOutbox?.enqueueChannelDeleted({channel});
 			if (channel.isThreadParent() && (await isTainted(guildId, {fresh: true}))) {
 				await enqueueDeleteChannelThreads(guildId, channelId);
 				await this.channelRepository.threads.deleteParentConfig(guildId, channelId);

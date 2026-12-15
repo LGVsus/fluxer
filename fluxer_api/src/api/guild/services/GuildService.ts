@@ -42,6 +42,7 @@ import type {IGatewayService} from '@app/api/infrastructure/IGatewayService';
 import type {UserCacheService} from '@app/api/infrastructure/UserCacheService';
 import type {InviteRepository} from '@app/api/invite/InviteRepository';
 import type {LimitConfigService} from '@app/api/limits/LimitConfigService';
+import {getFederationOutboxService} from '@app/api/middleware/ServiceSingletons';
 import type {RequestCache} from '@app/api/middleware/RequestCacheMiddleware';
 import type {GuildAuditLog} from '@app/api/models/GuildAuditLog';
 import type {Webhook} from '@app/api/models/Webhook';
@@ -140,6 +141,7 @@ export class GuildService {
 			guildAuditLogService,
 			limitConfigService,
 			workerService,
+			getFederationOutboxService(),
 		);
 		this.members = new GuildMemberService(
 			guildRepository,

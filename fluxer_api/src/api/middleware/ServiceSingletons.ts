@@ -172,7 +172,7 @@ const getFederationApplyService = singleton(
 			remoteRepository: getFederationRemoteRepository(),
 			userRepository: getUserRepository(),
 			channelRepository: getChannelRepository(),
-			messageDispatcher: new GatewayFederationMessageDispatcher(getGatewayService()),
+			messageDispatcher: new GatewayFederationMessageDispatcher(getGatewayService(), getUserCacheService()),
 			mirrorService: getFederationMirrorService(),
 			generateId: () => getSnowflakeService().generate(),
 			logger: Logger,

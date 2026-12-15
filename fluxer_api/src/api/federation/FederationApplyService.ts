@@ -22,6 +22,7 @@ import type {
 import type {IFederationRemoteRepository} from '@app/api/federation/FederationRemoteRepository';
 import {stripControlCharacters} from '@app/api/federation/FederationStrings';
 import type {Channel} from '@app/api/models/Channel';
+import type {Guild} from '@app/api/models/Guild';
 import type {Message} from '@app/api/models/Message';
 import type {UserRepository} from '@app/api/user/repositories/UserRepository';
 import {ALL_PERMISSIONS, MessageTypes} from '@fluxer/constants/src/ChannelConstants';
@@ -49,6 +50,10 @@ export interface FederationMessageDispatcher {
 	dispatchMessageCreate(params: {channel: Channel; message: Message; origin: string}): Promise<void>;
 	dispatchMessageUpdate(params: {channel: Channel; message: Message; origin: string}): Promise<void>;
 	dispatchMessageDelete(params: {channel: Channel; message: Message; origin: string}): Promise<void>;
+	dispatchGuildUpdate(params: {guild: Guild; origin: string}): Promise<void>;
+	dispatchGuildDelete(params: {guildId: string; origin: string}): Promise<void>;
+	dispatchChannelUpdate(params: {channel: Channel; origin: string}): Promise<void>;
+	dispatchChannelDelete(params: {channel: Channel; origin: string}): Promise<void>;
 }
 
 export interface FederationApplyServiceDeps {
@@ -68,6 +73,10 @@ export interface IFederationApplyService {
 	applyMessageCreate(event: SignedFederationEvent): Promise<FederationApplyResult>;
 	applyMessageEdit(event: SignedFederationEvent): Promise<FederationApplyResult>;
 	applyMessageDelete(event: SignedFederationEvent): Promise<FederationApplyResult>;
+	applyGuildUpdate(event: SignedFederationEvent): Promise<FederationApplyResult>;
+	applyGuildDelete(event: SignedFederationEvent): Promise<FederationApplyResult>;
+	applyChannelUpdate(event: SignedFederationEvent): Promise<FederationApplyResult>;
+	applyChannelDelete(event: SignedFederationEvent): Promise<FederationApplyResult>;
 }
 
 interface MessageCreatePayload {
@@ -127,6 +136,30 @@ interface NormalizedMessageReference {
 }
 
 type NormalizedReferenceResult = {ok: true; value: NormalizedMessageReference} | {ok: false; reason: string};
+
+interface GuildEntityPayload {
+	guild?: {origin?: unknown; id?: unknown; name?: unknown};
+}
+
+interface ChannelEntityPayload {
+	guild?: {origin?: unknown; id?: unknown};
+	channel?: {origin?: unknown; id?: unknown; name?: unknown; type?: unknown};
+}
+
+interface NormalizedGuildEntity {
+	remoteGuildId: string;
+	guildName: string | null;
+}
+
+interface NormalizedChannelEntity {
+	remoteGuildId: string;
+	remoteChannelId: string;
+	channelName: string | null;
+	channelType: number;
+}
+
+type NormalizedGuildResult = {ok: true; value: NormalizedGuildEntity} | {ok: false; reason: string};
+type NormalizedChannelResult = {ok: true; value: NormalizedChannelEntity} | {ok: false; reason: string};
 
 interface ResolvedLocalMessage {
 	ok: true;
@@ -333,6 +366,54 @@ function normalizeMessageReference(event: SignedFederationEvent, config: Federat
 	return {ok: true, value: {remoteGuildId, remoteChannelId, remoteMessageId, remoteAuthorId}};
 }
 
+function normalizeGuildEntity(
+	event: SignedFederationEvent,
+	config: FederationConfig,
+	options: {requireName: boolean},
+): NormalizedGuildResult {
+	const payload = event.payload as unknown as GuildEntityPayload;
+	const remoteGuildId = readIdentifier(payload.guild?.id);
+	if (remoteGuildId === null || !config.guildIds.has(remoteGuildId)) {
+		return {ok: false, reason: 'invalid_payload'};
+	}
+	if (readOrigin(payload.guild?.origin, event.origin) === null) {
+		return {ok: false, reason: 'origin_mismatch'};
+	}
+	const guildName = readOptionalString(payload.guild?.name, 100);
+	if (options.requireName && guildName === null) {
+		return {ok: false, reason: 'invalid_payload'};
+	}
+	return {ok: true, value: {remoteGuildId, guildName}};
+}
+
+function normalizeChannelEntity(event: SignedFederationEvent, config: FederationConfig): NormalizedChannelResult {
+	const payload = event.payload as unknown as ChannelEntityPayload;
+	const remoteGuildId = readIdentifier(payload.guild?.id);
+	if (remoteGuildId === null || !config.guildIds.has(remoteGuildId)) {
+		return {ok: false, reason: 'invalid_payload'};
+	}
+	const remoteChannelId = readIdentifier(payload.channel?.id);
+	const channelType = readChannelType(payload.channel?.type);
+	if (remoteChannelId === null || channelType === null) {
+		return {ok: false, reason: 'invalid_payload'};
+	}
+	if (
+		readOrigin(payload.guild?.origin, event.origin) === null ||
+		readOrigin(payload.channel?.origin, event.origin) === null
+	) {
+		return {ok: false, reason: 'origin_mismatch'};
+	}
+	return {
+		ok: true,
+		value: {
+			remoteGuildId,
+			remoteChannelId,
+			channelName: readOptionalString(payload.channel?.name, 100),
+			channelType,
+		},
+	};
+}
+
 export class FederationApplyService implements IFederationApplyService {
 	private readonly logger: FederationApplyLogger;
 
@@ -466,6 +547,98 @@ export class FederationApplyService implements IFederationApplyService {
 			message: local.message,
 			origin: event.origin,
 		});
+		return {ok: true};
+	}
+
+	async applyGuildUpdate(event: SignedFederationEvent): Promise<FederationApplyResult> {
+		if (!this.deps.config.enabled) {
+			return {ok: false, reason: 'federation_disabled'};
+		}
+		const normalized = normalizeGuildEntity(event, this.deps.config, {requireName: true});
+		if (!normalized.ok) {
+			return normalized;
+		}
+		if (!this.deps.config.mirrorGuilds) {
+			return {ok: true};
+		}
+		const guild = await this.deps.mirrorService.updateGuild({
+			origin: event.origin,
+			remoteGuildId: normalized.value.remoteGuildId,
+			guildName: normalized.value.guildName,
+		});
+		if (guild) {
+			await this.deps.messageDispatcher.dispatchGuildUpdate({guild, origin: event.origin});
+		}
+		return {ok: true};
+	}
+
+	async applyGuildDelete(event: SignedFederationEvent): Promise<FederationApplyResult> {
+		if (!this.deps.config.enabled) {
+			return {ok: false, reason: 'federation_disabled'};
+		}
+		const normalized = normalizeGuildEntity(event, this.deps.config, {requireName: false});
+		if (!normalized.ok) {
+			return normalized;
+		}
+		if (!this.deps.config.mirrorGuilds) {
+			return {ok: true};
+		}
+		const deleted = await this.deps.mirrorService.deleteGuild({
+			origin: event.origin,
+			remoteGuildId: normalized.value.remoteGuildId,
+		});
+		if (deleted) {
+			await this.deps.messageDispatcher.dispatchGuildDelete({
+				guildId: deleted.id.toString(),
+				origin: event.origin,
+			});
+		}
+		return {ok: true};
+	}
+
+	async applyChannelUpdate(event: SignedFederationEvent): Promise<FederationApplyResult> {
+		if (!this.deps.config.enabled) {
+			return {ok: false, reason: 'federation_disabled'};
+		}
+		const normalized = normalizeChannelEntity(event, this.deps.config);
+		if (!normalized.ok) {
+			return normalized;
+		}
+		if (!this.deps.config.mirrorGuilds) {
+			return {ok: true};
+		}
+		const channel = await this.deps.mirrorService.updateChannel({
+			origin: event.origin,
+			remoteGuildId: normalized.value.remoteGuildId,
+			remoteChannelId: normalized.value.remoteChannelId,
+			channelName: normalized.value.channelName,
+			channelType: normalized.value.channelType,
+		});
+		if (channel) {
+			await this.deps.messageDispatcher.dispatchChannelUpdate({channel, origin: event.origin});
+		}
+		return {ok: true};
+	}
+
+	async applyChannelDelete(event: SignedFederationEvent): Promise<FederationApplyResult> {
+		if (!this.deps.config.enabled) {
+			return {ok: false, reason: 'federation_disabled'};
+		}
+		const normalized = normalizeChannelEntity(event, this.deps.config);
+		if (!normalized.ok) {
+			return normalized;
+		}
+		if (!this.deps.config.mirrorGuilds) {
+			return {ok: true};
+		}
+		const channel = await this.deps.mirrorService.deleteChannel({
+			origin: event.origin,
+			remoteGuildId: normalized.value.remoteGuildId,
+			remoteChannelId: normalized.value.remoteChannelId,
+		});
+		if (channel) {
+			await this.deps.messageDispatcher.dispatchChannelDelete({channel, origin: event.origin});
+		}
 		return {ok: true};
 	}
 

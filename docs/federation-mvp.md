@@ -286,6 +286,29 @@ coincide con el autor local guardado; un borrado elimina la fila local y despach
 La deduplicación por `event_id` evita reaplicarlos; repetir una edición con el
 mismo contenido es idempotente.
 
+### Cargas útiles de guild y canal
+
+```json
+{"guild": {"origin": "chat.example.org", "id": "123", "name": "Equipo"}}
+```
+
+`guild.update` solo transporta el nombre del guild. `guild.delete` transporta
+`{"guild": {"origin": "...", "id": "123"}}` y el receptor borra los canales,
+mensajes y la fila local del espejo antes de despachar `GUILD_DELETE`.
+
+```json
+{
+  "guild":   {"origin": "chat.example.org", "id": "123"},
+  "channel": {"origin": "chat.example.org", "id": "456", "name": "general", "type": 0}
+}
+```
+
+`channel.update` se emite solo para canales `GUILD_TEXT` y
+`GUILD_ANNOUNCEMENT`; `channel.delete` incluye el tipo y elimina el canal espejo y
+sus mensajes locales. Los eventos de guild/canal usan IDs deterministas con el
+prefijo del recurso y el `seq` del outbox. Si el espejo no existe, la aplicación es
+un no-op idempotente para no rechazar eventos legítimos de otros nodos.
+
 ### Estados
 
 - Outbox: `pending` → `sending` → `acked` | `failed` (reintento) | `expired`.
@@ -458,10 +481,15 @@ evento grande, reloj desviado, clave revocada, tombstone.
    cada 30s) para eventos que quedaron en `received` tras una caída. La indexación
    de pendientes usa un barrido acotado por origen; una tabla índice dedicada queda
    como mejora si el volumen crece.
-9. **Etapa 5 — después.** Actualizaciones/borrados de guilds y canales espejo,
-   asignación de roles remotos a miembros locales, overwrites de usuarios remotos
-   distintos del autor, emojis/recursos por hash, descubrimiento, autoridad de
-   cuentas y medios.
+9. **Etapa 5 — hecha la base.** Actualizaciones de nombre de guild, actualización
+   de nombre/tipo de canal y borrados de guild/canal espejo, con hooks en
+   `GuildOperationsService`/`ChannelOperationsService`, aplicación idempotente y
+   despacho de `GUILD_UPDATE`/`GUILD_DELETE`/`CHANNEL_UPDATE`/`CHANNEL_DELETE`.
+   Quedan para etapas posteriores: asignación de roles remotos a miembros locales,
+   overwrites de usuarios remotos distintos del autor, emojis/recursos por hash,
+   descubrimiento, autoridad de cuentas y medios. La validación full-stack con dos
+   stacks completos sigue pendiente y se registra en
+   [`federation-full-stack-checklist.md`](./federation-full-stack-checklist.md).
 
 No avanzar de etapa sin que la anterior tenga pruebas que fallen si se rompe.
 
@@ -474,8 +502,8 @@ No avanzar de etapa sin que la anterior tenga pruebas que fallen si se rompe.
 - **Guilds/canales espejo:** ya se crean con ID estable, miembros locales
   configurados, roles remotos y overwrites de rol (además del overwrite del autor).
   Los miembros locales aún no reciben los roles remotos del autor ni de otros
-  miembros; solo heredan `@everyone`. Faltan actualizaciones de nombre, borrados y
-  overwrites de otros usuarios remotos. La visibilidad depende de
+  miembros; solo heredan `@everyone`. Ya se sincronizan nombre de guild, nombre/tipo
+  de canal y borrados; faltan overwrites de otros usuarios remotos. La visibilidad depende de
   `FLUXER_FEDERATION_MIRROR_LOCAL_USER_IDS`; sin esa lista el guild espejo solo
   tiene al autor remoto sustituto. Falta definir la política de pertenencia
   federada.
@@ -525,7 +553,8 @@ servidor HTTP `POST /federation/v1/events`. El flujo que se ejercita es el real:
    crea el autor sustituto, mapea guild/canal, persiste el mensaje y lo despacha.
 
 Las pruebas cubren entrega A→B y B→A, duplicados, payload manipulado después de
-firmar, origen no autorizado, edición y borrado. Lo que se sustituye son los repositorios de
+firmar, origen no autorizado, edición, borrado y actualización/borrado de guild y
+canal espejo. Lo que se sustituye son los repositorios de
 almacenamiento, el usuario, el canal y el dispatcher del gateway; la criptografía,
 el envelope, el outbox, el transporte HTTP, la verificación, el inbox y la
 orquestación de aplicación son los de producción.

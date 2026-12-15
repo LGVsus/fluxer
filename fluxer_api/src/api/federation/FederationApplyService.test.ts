@@ -19,6 +19,7 @@ import type {
 	IFederationRemoteRepository,
 } from '@app/api/federation/FederationRemoteRepository';
 import type {Channel} from '@app/api/models/Channel';
+import type {Guild} from '@app/api/models/Guild';
 import {Message} from '@app/api/models/Message';
 import type {User} from '@app/api/models/User';
 import type {UserRepository} from '@app/api/user/repositories/UserRepository';
@@ -138,6 +139,21 @@ function buildMessageDeleteEvent() {
 	});
 }
 
+function buildEntityEvent(
+	type: 'guild.update' | 'guild.delete' | 'channel.update' | 'channel.delete',
+	payload: Record<string, unknown>,
+) {
+	return createFederationEvent({
+		eventId: '01JENTITY0000000000000004',
+		origin: PEER_ID,
+		seq: 4,
+		type,
+		occurredAt: new Date(),
+		payload,
+		sign: (bytes) => signFederationBytes(bytes, keyPair.privateKey),
+	});
+}
+
 class FakeRemoteRepository implements IFederationRemoteRepository {
 	private readonly mappings = new Map<string, bigint>();
 	generated = 0;
@@ -225,15 +241,58 @@ class FakeChannelRepository {
 
 class FakeMirrorService implements IFederationMirrorService {
 	readonly calls: Array<EnsureMirrorParams> = [];
-	readonly channel: Channel = {
+	readonly updatedGuilds: Array<{origin: string; remoteGuildId: string; guildName: string | null}> = [];
+	readonly deletedGuilds: Array<{origin: string; remoteGuildId: string}> = [];
+	readonly updatedChannels: Array<{
+		origin: string;
+		remoteGuildId: string;
+		remoteChannelId: string;
+		channelName: string | null;
+		channelType: number | null;
+	}> = [];
+	readonly deletedChannels: Array<{origin: string; remoteGuildId: string; remoteChannelId: string}> = [];
+	guild: Guild | null = null;
+	deletedGuild: Guild | null = null;
+	readonly anchorChannel: Channel = {
 		id: createChannelID(999n),
 		guildId: createGuildID(888n),
 		type: 0,
 	} as unknown as Channel;
+	channel: Channel | null = this.anchorChannel;
 
 	async ensureMirror(params: EnsureMirrorParams): Promise<FederationMirrorResult> {
 		this.calls.push(params);
-		return {guildId: createGuildID(888n), channel: this.channel};
+		return {guildId: createGuildID(888n), channel: this.anchorChannel};
+	}
+
+	async updateGuild(params: {origin: string; remoteGuildId: string; guildName: string | null}): Promise<Guild | null> {
+		this.updatedGuilds.push(params);
+		return this.guild;
+	}
+
+	async deleteGuild(params: {origin: string; remoteGuildId: string}): Promise<Guild | null> {
+		this.deletedGuilds.push(params);
+		return this.deletedGuild;
+	}
+
+	async updateChannel(params: {
+		origin: string;
+		remoteGuildId: string;
+		remoteChannelId: string;
+		channelName: string | null;
+		channelType: number | null;
+	}): Promise<Channel | null> {
+		this.updatedChannels.push(params);
+		return this.channel;
+	}
+
+	async deleteChannel(params: {
+		origin: string;
+		remoteGuildId: string;
+		remoteChannelId: string;
+	}): Promise<Channel | null> {
+		this.deletedChannels.push(params);
+		return this.channel;
 	}
 }
 
@@ -241,6 +300,10 @@ class FakeDispatcher implements FederationMessageDispatcher {
 	dispatched: Array<{channel: Channel; message: Message; origin: string}> = [];
 	updated: Array<{channel: Channel; message: Message; origin: string}> = [];
 	deleted: Array<{channel: Channel; message: Message; origin: string}> = [];
+	guildUpdates: Array<{guild: Guild; origin: string}> = [];
+	guildDeletes: Array<{guildId: string; origin: string}> = [];
+	channelUpdates: Array<{channel: Channel; origin: string}> = [];
+	channelDeletes: Array<{channel: Channel; origin: string}> = [];
 
 	async dispatchMessageCreate(params: {channel: Channel; message: Message; origin: string}): Promise<void> {
 		this.dispatched.push(params);
@@ -252,6 +315,22 @@ class FakeDispatcher implements FederationMessageDispatcher {
 
 	async dispatchMessageDelete(params: {channel: Channel; message: Message; origin: string}): Promise<void> {
 		this.deleted.push(params);
+	}
+
+	async dispatchGuildUpdate(params: {guild: Guild; origin: string}): Promise<void> {
+		this.guildUpdates.push(params);
+	}
+
+	async dispatchGuildDelete(params: {guildId: string; origin: string}): Promise<void> {
+		this.guildDeletes.push(params);
+	}
+
+	async dispatchChannelUpdate(params: {channel: Channel; origin: string}): Promise<void> {
+		this.channelUpdates.push(params);
+	}
+
+	async dispatchChannelDelete(params: {channel: Channel; origin: string}): Promise<void> {
+		this.channelDeletes.push(params);
 	}
 }
 
@@ -289,6 +368,10 @@ function buildService(
 				ensureMirror: async () => {
 					throw new Error('Mirror service should not be called when mirrorGuilds is disabled');
 				},
+				updateGuild: async () => null,
+				deleteGuild: async () => null,
+				updateChannel: async () => null,
+				deleteChannel: async () => null,
 			} as IFederationMirrorService),
 		generateId: async () => {
 			nextId += 1n;
@@ -379,8 +462,8 @@ describe('FederationApplyService', () => {
 		expect(call.roles?.[1]?.hoist).toBe(true);
 		expect(call.permissionOverwrites).toHaveLength(2);
 		expect(call.permissionOverwrites?.[0]?.deny).toBe(Permissions.SEND_MESSAGES);
-		expect(channelRepository.upserted[0]!.channel_id).toBe(mirror.channel.id);
-		expect(dispatcher.dispatched[0]!.channel).toBe(mirror.channel);
+		expect(channelRepository.upserted[0]!.channel_id).toBe(mirror.channel!.id);
+		expect(dispatcher.dispatched[0]!.channel).toBe(mirror.channel!);
 	});
 
 	it('keeps stable local ids when the same event is applied twice', async () => {
@@ -471,5 +554,66 @@ describe('FederationApplyService', () => {
 
 		expect(result).toEqual({ok: false, reason: 'origin_mismatch'});
 		expect(channelRepository.upserted).toHaveLength(1);
+	});
+
+	it('applies guild updates and dispatches GUILD_UPDATE for mirror guilds', async () => {
+		const mirror = new FakeMirrorService();
+		mirror.guild = {id: createGuildID(888n), name: 'Renombrado'} as unknown as Guild;
+		const {service, dispatcher} = buildService(buildConfig({mirrorGuilds: true}), {mirrorService: mirror});
+
+		const result = await service.applyGuildUpdate(
+			buildEntityEvent('guild.update', {guild: {origin: PEER_ID, id: '100', name: 'Renombrado'}}),
+		);
+
+		expect(result).toEqual({ok: true});
+		expect(mirror.updatedGuilds).toEqual([{origin: PEER_ID, remoteGuildId: '100', guildName: 'Renombrado'}]);
+		expect(dispatcher.guildUpdates).toHaveLength(1);
+		expect(dispatcher.guildUpdates[0]!.guild.id).toBe(createGuildID(888n));
+	});
+
+	it('dispatches CHANNEL_DELETE with the local channel id', async () => {
+		const mirror = new FakeMirrorService();
+		mirror.channel = {id: createChannelID(777n), guildId: createGuildID(888n), type: 0} as unknown as Channel;
+		const {service, dispatcher} = buildService(buildConfig({mirrorGuilds: true}), {mirrorService: mirror});
+
+		const result = await service.applyChannelDelete(
+			buildEntityEvent('channel.delete', {
+				guild: {origin: PEER_ID, id: '100'},
+				channel: {origin: PEER_ID, id: '300', type: 0},
+			}),
+		);
+
+		expect(result).toEqual({ok: true});
+		expect(mirror.deletedChannels).toEqual([{origin: PEER_ID, remoteGuildId: '100', remoteChannelId: '300'}]);
+		expect(dispatcher.channelDeletes).toHaveLength(1);
+		expect(dispatcher.channelDeletes[0]!.channel.id).toBe(createChannelID(777n));
+	});
+
+	it('does not dispatch guild deletion when the guild is not mirrored', async () => {
+		const {service, dispatcher} = buildService(buildConfig({mirrorGuilds: true}), {
+			mirrorService: new FakeMirrorService(),
+		});
+
+		const result = await service.applyGuildDelete(
+			buildEntityEvent('guild.delete', {guild: {origin: PEER_ID, id: '100'}}),
+		);
+
+		expect(result).toEqual({ok: true});
+		expect(dispatcher.guildDeletes).toHaveLength(0);
+	});
+
+	it('rejects channel updates whose entity origin does not match the envelope', async () => {
+		const {service} = buildService(buildConfig({mirrorGuilds: true}), {
+			mirrorService: new FakeMirrorService(),
+		});
+
+		const result = await service.applyChannelUpdate(
+			buildEntityEvent('channel.update', {
+				guild: {origin: PEER_ID, id: '100'},
+				channel: {origin: 'other.example.org', id: '300', name: 'general', type: 0},
+			}),
+		);
+
+		expect(result).toEqual({ok: false, reason: 'origin_mismatch'});
 	});
 });

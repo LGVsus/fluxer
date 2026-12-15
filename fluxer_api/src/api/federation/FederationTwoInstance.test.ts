@@ -27,7 +27,7 @@ import {
 	generateFederationKeyPair,
 	signFederationBytes,
 } from '@app/api/federation/FederationCrypto';
-import {createFederationEvent} from '@app/api/federation/FederationEvent';
+import {createFederationEvent, type FederationEventType} from '@app/api/federation/FederationEvent';
 import {FederationInboxApplicationService} from '@app/api/federation/FederationInboxApplicationService';
 import type {IFederationInboxRepository} from '@app/api/federation/FederationInboxRepository';
 import {FederationIncomingService} from '@app/api/federation/FederationIncomingService';
@@ -247,6 +247,7 @@ class FakeChannelRepository {
 				name: row.name,
 				type: row.type,
 				permissionOverwrites: new Map(),
+				toRow: () => row,
 			} as unknown as Channel;
 			this.channels.set(channel.id.toString(), channel);
 			return channel;
@@ -258,9 +259,16 @@ class FakeChannelRepository {
 				name: row.name,
 				type: row.type,
 				permissionOverwrites: new Map(),
+				toRow: () => row,
 			} as unknown as Channel;
 			this.channels.set(channel.id.toString(), channel);
 			return channel;
+		},
+		delete: async (channelId: ChannelID): Promise<void> => {
+			this.channels.delete(channelId.toString());
+		},
+		listGuildChannels: async (guildId: bigint): Promise<Array<Channel>> => {
+			return [...this.channels.values()].filter((channel) => channel.guildId?.toString() === guildId.toString());
 		},
 	};
 
@@ -286,6 +294,11 @@ class FakeChannelRepository {
 			this.deleted.push({channelId, messageId, authorId});
 			this.messagesById.delete(this.messageKey(channelId, messageId));
 		},
+		deleteAllChannelMessages: async (channelId: ChannelID): Promise<void> => {
+			for (const key of this.messagesById.keys()) {
+				if (key.startsWith(`${channelId.toString()}\u0000`)) this.messagesById.delete(key);
+			}
+		},
 	};
 }
 
@@ -295,7 +308,14 @@ class FakeGuildRepository {
 
 	async findUnique(guildId: bigint): Promise<Guild | null> {
 		const row = this.guilds.get(guildId.toString());
-		return row ? ({id: row.guild_id} as unknown as Guild) : null;
+		return row
+			? ({
+					id: row.guild_id,
+					name: row.name,
+					ownerId: row.owner_id,
+					toRow: () => row,
+				} as unknown as Guild)
+			: null;
 	}
 
 	async upsertMember(row: GuildMemberRow): Promise<GuildMember> {
@@ -306,11 +326,27 @@ class FakeGuildRepository {
 	async listRoles(): Promise<Array<never>> {
 		return [];
 	}
+
+	async upsertPartial(guildId: bigint, patch: Partial<GuildRow>, oldRow: GuildRow): Promise<Guild> {
+		const row = {...oldRow, ...patch, guild_id: guildId} as GuildRow;
+		this.guilds.set(guildId.toString(), row);
+		return {
+			id: row.guild_id,
+			name: row.name,
+			ownerId: row.owner_id,
+			toRow: () => row,
+		} as unknown as Guild;
+	}
+
+	async delete(guildId: bigint): Promise<void> {
+		this.guilds.delete(guildId.toString());
+	}
 }
 
 class FakeGatewayService {
 	started: Array<string> = [];
 	joined: Array<{userId: string; guildId: string}> = [];
+	stopped: Array<string> = [];
 
 	async startGuild(guildId: bigint): Promise<void> {
 		this.started.push(guildId.toString());
@@ -321,12 +357,20 @@ class FakeGatewayService {
 	async joinGuild(params: {userId: bigint; guildId: bigint}): Promise<void> {
 		this.joined.push({userId: params.userId.toString(), guildId: params.guildId.toString()});
 	}
+
+	async stopGuild(guildId: bigint): Promise<void> {
+		this.stopped.push(guildId.toString());
+	}
 }
 
 class FakeDispatcher implements FederationMessageDispatcher {
 	readonly dispatched: Array<{channel: Channel; message: Message; origin: string}> = [];
 	readonly updated: Array<{channel: Channel; message: Message; origin: string}> = [];
 	readonly deleted: Array<{channel: Channel; message: Message; origin: string}> = [];
+	readonly guildUpdates: Array<{guild: Guild; origin: string}> = [];
+	readonly guildDeletes: Array<{guildId: string; origin: string}> = [];
+	readonly channelUpdates: Array<{channel: Channel; origin: string}> = [];
+	readonly channelDeletes: Array<{channel: Channel; origin: string}> = [];
 
 	async dispatchMessageCreate(params: {channel: Channel; message: Message; origin: string}): Promise<void> {
 		this.dispatched.push(params);
@@ -338,6 +382,22 @@ class FakeDispatcher implements FederationMessageDispatcher {
 
 	async dispatchMessageDelete(params: {channel: Channel; message: Message; origin: string}): Promise<void> {
 		this.deleted.push(params);
+	}
+
+	async dispatchGuildUpdate(params: {guild: Guild; origin: string}): Promise<void> {
+		this.guildUpdates.push(params);
+	}
+
+	async dispatchGuildDelete(params: {guildId: string; origin: string}): Promise<void> {
+		this.guildDeletes.push(params);
+	}
+
+	async dispatchChannelUpdate(params: {channel: Channel; origin: string}): Promise<void> {
+		this.channelUpdates.push(params);
+	}
+
+	async dispatchChannelDelete(params: {channel: Channel; origin: string}): Promise<void> {
+		this.channelDeletes.push(params);
 	}
 }
 
@@ -410,9 +470,15 @@ function buildApplyService(config: FederationConfig): ApplyState {
 		? new FederationMirrorService({
 				config,
 				remoteRepository: remote,
-				guildRepository: guild as unknown as Pick<GuildRepository, 'findUnique' | 'upsertMember' | 'listRoles'>,
-				channelRepository: channel as unknown as Pick<ChannelRepository, 'channelData' | 'threads'>,
-				gatewayService: gateway as unknown as Pick<IGatewayService, 'startGuild' | 'joinGuild' | 'reloadGuild'>,
+				guildRepository: guild as unknown as Pick<
+					GuildRepository,
+					'findUnique' | 'upsertMember' | 'listRoles' | 'upsertPartial' | 'delete'
+				>,
+				channelRepository: channel as unknown as Pick<ChannelRepository, 'channelData' | 'threads' | 'messages'>,
+				gatewayService: gateway as unknown as Pick<
+					IGatewayService,
+					'startGuild' | 'joinGuild' | 'reloadGuild' | 'stopGuild'
+				>,
 				generateId,
 				insertGuild: async (row) => {
 					guild.guilds.set(row.guild_id.toString(), row);
@@ -423,6 +489,10 @@ function buildApplyService(config: FederationConfig): ApplyState {
 				ensureMirror: async () => {
 					throw new Error('Mirror service should not be called when mirrorGuilds is disabled');
 				},
+				updateGuild: async () => null,
+				deleteGuild: async () => null,
+				updateChannel: async () => null,
+				deleteChannel: async () => null,
 			};
 	const service = new FederationApplyService({
 		config,
@@ -623,7 +693,7 @@ function buildEventFromRow(row: FederationOutboxRow, origin: string, keys: Feder
 		eventId: row.event_id,
 		origin,
 		seq: Number(row.seq),
-		type: 'message.create',
+		type: row.type as FederationEventType,
 		occurredAt,
 		payload: JSON.parse(row.payload) as Record<string, unknown>,
 		prevHash: null,
@@ -798,5 +868,52 @@ describe('Federation two-instance flow', () => {
 		expect(nodeB.apply.gateway.started).toEqual([guildRow.guild_id.toString()]);
 		expect(nodeB.apply.gateway.joined).toHaveLength(2);
 		expect(nodeB.apply.dispatcher.dispatched[0]!.channel).toBe(channel);
+	});
+
+	it('replicates guild and channel updates and deletions to a mirror', async () => {
+		const localUserId = createUserID(777n);
+		const {nodeA, nodeB} = await createTwoNodes({guilds: true, users: [localUserId]});
+
+		await enqueueMessage(nodeA, buildMessage(MESSAGE_ID, 'hola espejo'));
+		await nodeA.outbox.drainPeer(nodeB.config.instanceId);
+		await waitFor(() => nodeB.apply.channel.upserted.length === 1);
+
+		const guildRow = [...nodeB.apply.guild.guilds.values()][0];
+		const channel = [...nodeB.apply.channel.channels.values()][0];
+		if (!guildRow || !channel) throw new Error('Expected a mirrored guild and channel');
+
+		await nodeA.outbox.enqueueGuildUpdated({guild: {id: GUILD_ID, name: 'Guild A renombrado'}});
+		await nodeA.outbox.drainPeer(nodeB.config.instanceId);
+		await waitFor(() => nodeB.apply.guild.guilds.get(guildRow.guild_id.toString())?.name === 'Guild A renombrado');
+
+		expect(nodeB.apply.dispatcher.guildUpdates).toHaveLength(1);
+		expect(nodeB.apply.dispatcher.guildUpdates[0]!.guild.id).toBe(guildRow.guild_id);
+
+		await nodeA.outbox.enqueueChannelUpdated({
+			channel: {...CHANNEL, name: 'anuncios', type: ChannelTypes.GUILD_ANNOUNCEMENT} as Channel,
+		});
+		await nodeA.outbox.drainPeer(nodeB.config.instanceId);
+		await waitFor(() => nodeB.apply.dispatcher.channelUpdates.length === 1);
+
+		const updatedChannel = nodeB.apply.channel.channels.get(channel.id.toString());
+		expect(updatedChannel?.name).toBe('anuncios');
+		expect(updatedChannel?.type).toBe(ChannelTypes.GUILD_ANNOUNCEMENT);
+
+		await nodeA.outbox.enqueueChannelDeleted({
+			channel: {...CHANNEL, type: ChannelTypes.GUILD_ANNOUNCEMENT} as Channel,
+		});
+		await nodeA.outbox.drainPeer(nodeB.config.instanceId);
+		await waitFor(() => nodeB.apply.dispatcher.channelDeletes.length === 1);
+
+		expect(nodeB.apply.channel.channels.has(channel.id.toString())).toBe(false);
+		expect(nodeB.apply.dispatcher.channelDeletes[0]!.channel.id).toBe(channel.id);
+
+		await nodeA.outbox.enqueueGuildDeleted({guildId: GUILD_ID});
+		await nodeA.outbox.drainPeer(nodeB.config.instanceId);
+		await waitFor(() => nodeB.apply.dispatcher.guildDeletes.length === 1);
+
+		expect(nodeB.apply.guild.guilds.has(guildRow.guild_id.toString())).toBe(false);
+		expect(nodeB.apply.dispatcher.guildDeletes[0]!.guildId).toBe(guildRow.guild_id.toString());
+		expect(nodeB.apply.gateway.stopped).toContain(guildRow.guild_id.toString());
 	});
 });

@@ -42,13 +42,21 @@ function buildMessageEvent(params: {
 	occurredAt?: Date | string;
 	prevHash?: string | null;
 	payload?: Record<string, unknown>;
+	type?:
+		| 'message.create'
+		| 'message.edit'
+		| 'message.delete'
+		| 'guild.update'
+		| 'guild.delete'
+		| 'channel.update'
+		| 'channel.delete';
 }): SignedFederationEvent {
 	const seq = params.seq ?? 1;
 	return createFederationEvent({
 		eventId: `01JTEST${seq.toString().padStart(4, '0')}`,
 		origin: 'chat-a.example.org',
 		seq,
-		type: 'message.create',
+		type: params.type ?? 'message.create',
 		occurredAt: params.occurredAt ?? NOW,
 		payload: params.payload ?? MESSAGE_PAYLOAD,
 		prevHash: params.prevHash,
@@ -179,6 +187,29 @@ describe('federated event envelope', () => {
 			ok: false,
 			reason: 'invalid_signature',
 		});
+	});
+
+	it('accepts guild and channel lifecycle event types', () => {
+		const payloads: Record<string, Record<string, unknown>> = {
+			'guild.update': {guild: {origin: 'chat-a.example.org', id: '100', name: 'Equipo'}},
+			'guild.delete': {guild: {origin: 'chat-a.example.org', id: '100'}},
+			'channel.update': {
+				guild: {origin: 'chat-a.example.org', id: '100'},
+				channel: {origin: 'chat-a.example.org', id: '200', name: 'general', type: 0},
+			},
+			'channel.delete': {
+				guild: {origin: 'chat-a.example.org', id: '100'},
+				channel: {origin: 'chat-a.example.org', id: '200', type: 0},
+			},
+		};
+		for (const [type, payload] of Object.entries(payloads)) {
+			const event = buildMessageEvent({
+				instance: INSTANCE_A,
+				type: type as 'guild.update' | 'guild.delete' | 'channel.update' | 'channel.delete',
+				payload,
+			});
+			expect(verifyFederationEvent(event, {publicKey: INSTANCE_A.publicKey, now: NOW}).ok).toBe(true);
+		}
 	});
 
 	it('rejects malformed envelopes', () => {

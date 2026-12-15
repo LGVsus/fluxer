@@ -2,6 +2,7 @@
 
 import type {ChannelRepository} from '@app/api/channel/ChannelRepository';
 import type {ChannelService} from '@app/api/channel/services/ChannelService';
+import type {FederationOutboxService} from '@app/api/federation/FederationOutboxService';
 import type {GuildAuditLogService} from '@app/api/guild/GuildAuditLogService';
 import {GuildDiscoveryRepository} from '@app/api/guild/repositories/GuildDiscoveryRepository';
 import type {GuildRepository} from '@app/api/guild/repositories/GuildRepository';
@@ -38,6 +39,7 @@ export class GuildDataService {
 		private readonly guildAuditLogService: GuildAuditLogService,
 		private readonly limitConfigService: LimitConfigService,
 		private readonly workerService: IWorkerService<WorkerTaskName>,
+		private readonly federationOutbox?: FederationOutboxService,
 	) {
 		this.helpers = new GuildDataHelpers(this.gatewayService, this.guildAuditLogService, this.userRepository);
 		this.operations = new GuildOperationsService(
@@ -54,6 +56,7 @@ export class GuildDataService {
 			this.limitConfigService,
 			new GuildDiscoveryRepository(),
 			this.workerService,
+			this.federationOutbox,
 		);
 		this.vanity = new GuildVanityService(this.guildRepository, this.inviteRepository, this.helpers);
 		this.ownership = new GuildOwnershipService(this.guildRepository, this.userRepository, this.helpers);

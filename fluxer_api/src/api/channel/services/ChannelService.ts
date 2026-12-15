@@ -131,6 +131,7 @@ export class ChannelService {
 			limitConfigService,
 			rateLimitService,
 			cacheService,
+			getFederationOutboxService(),
 		);
 		this.messages = new MessageService(
 			channelRepository,

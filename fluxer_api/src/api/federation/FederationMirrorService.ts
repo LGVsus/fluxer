@@ -20,6 +20,7 @@ import {stripControlCharacters} from '@app/api/federation/FederationStrings';
 import type {GuildRepository} from '@app/api/guild/repositories/GuildRepository';
 import type {IGatewayService} from '@app/api/infrastructure/IGatewayService';
 import type {Channel} from '@app/api/models/Channel';
+import type {Guild} from '@app/api/models/Guild';
 import {GuildRoles, Guilds} from '@app/api/Tables';
 import {ALL_PERMISSIONS, ChannelTypes, DEFAULT_PERMISSIONS} from '@fluxer/constants/src/ChannelConstants';
 import {
@@ -50,13 +51,18 @@ const NOOP_LOGGER: FederationMirrorLogger = {warn() {}};
 export interface FederationMirrorServiceDeps {
 	config: FederationConfig;
 	remoteRepository: IFederationRemoteRepository;
-	guildRepository: Pick<GuildRepository, 'findUnique' | 'upsertMember' | 'listRoles'>;
-	channelRepository: Pick<ChannelRepository, 'channelData' | 'threads'>;
-	gatewayService: Pick<IGatewayService, 'startGuild' | 'joinGuild' | 'reloadGuild'>;
+	guildRepository: Pick<GuildRepository, 'findUnique' | 'upsertMember' | 'listRoles' | 'upsertPartial' | 'delete'>;
+	channelRepository: Pick<ChannelRepository, 'channelData' | 'threads' | 'messages'>;
+	gatewayService: Pick<IGatewayService, 'startGuild' | 'joinGuild' | 'reloadGuild' | 'stopGuild'>;
 	generateId: () => Promise<bigint>;
 	insertGuild?: (row: GuildRow) => Promise<void>;
 	insertRole?: (row: GuildRoleRow) => Promise<void>;
 	upsertChannel?: (row: ChannelRow, oldRow?: ChannelRow | null) => Promise<Channel>;
+	updateGuild?: (guildId: GuildID, patch: Partial<GuildRow>, oldRow: GuildRow) => Promise<Guild>;
+	deleteGuild?: (guildId: GuildID, ownerId?: UserID) => Promise<void>;
+	listGuildChannels?: (guildId: GuildID) => Promise<Array<Channel>>;
+	deleteChannel?: (channelId: ChannelID, guildId: GuildID, type: number) => Promise<void>;
+	deleteChannelMessages?: (channelId: ChannelID) => Promise<void>;
 	logger?: FederationMirrorLogger;
 }
 
@@ -95,8 +101,37 @@ export interface FederationMirrorResult {
 	channel: Channel;
 }
 
+export interface UpdateMirrorGuildParams {
+	origin: string;
+	remoteGuildId: string;
+	guildName: string | null;
+}
+
+export interface DeleteMirrorGuildParams {
+	origin: string;
+	remoteGuildId: string;
+}
+
+export interface UpdateMirrorChannelParams {
+	origin: string;
+	remoteGuildId: string;
+	remoteChannelId: string;
+	channelName: string | null;
+	channelType: number | null;
+}
+
+export interface DeleteMirrorChannelParams {
+	origin: string;
+	remoteGuildId: string;
+	remoteChannelId: string;
+}
+
 export interface IFederationMirrorService {
 	ensureMirror(params: EnsureMirrorParams): Promise<FederationMirrorResult>;
+	updateGuild(params: UpdateMirrorGuildParams): Promise<Guild | null>;
+	deleteGuild(params: DeleteMirrorGuildParams): Promise<Guild | null>;
+	updateChannel(params: UpdateMirrorChannelParams): Promise<Channel | null>;
+	deleteChannel(params: DeleteMirrorChannelParams): Promise<Channel | null>;
 }
 
 function normalizeGuildName(raw: string | null, origin: string): string {
@@ -352,6 +387,11 @@ export class FederationMirrorService implements IFederationMirrorService {
 	private readonly insertGuild: (row: GuildRow) => Promise<void>;
 	private readonly insertRole: (row: GuildRoleRow) => Promise<void>;
 	private readonly upsertChannel: (row: ChannelRow, oldRow?: ChannelRow | null) => Promise<Channel>;
+	private readonly updateGuildRow: (guildId: GuildID, patch: Partial<GuildRow>, oldRow: GuildRow) => Promise<Guild>;
+	private readonly deleteGuildRow: (guildId: GuildID, ownerId?: UserID) => Promise<void>;
+	private readonly listGuildChannels: (guildId: GuildID) => Promise<Array<Channel>>;
+	private readonly deleteChannelRow: (channelId: ChannelID, guildId: GuildID, type: number) => Promise<void>;
+	private readonly deleteChannelMessages: (channelId: ChannelID) => Promise<void>;
 
 	constructor(private readonly deps: FederationMirrorServiceDeps) {
 		this.logger = deps.logger ?? NOOP_LOGGER;
@@ -359,6 +399,19 @@ export class FederationMirrorService implements IFederationMirrorService {
 		this.insertRole = deps.insertRole ?? ((row) => upsertOne(GuildRoles.insert(row)));
 		this.upsertChannel =
 			deps.upsertChannel ?? ((row, oldRow) => this.deps.channelRepository.channelData.upsert(row, oldRow ?? undefined));
+		this.updateGuildRow =
+			deps.updateGuild ?? ((guildId, patch, oldRow) => this.deps.guildRepository.upsertPartial(guildId, patch, oldRow));
+		this.deleteGuildRow =
+			deps.deleteGuild ?? ((guildId, ownerId) => this.deps.guildRepository.delete(guildId, ownerId));
+		this.listGuildChannels =
+			deps.listGuildChannels ??
+			((guildId) => this.deps.channelRepository.channelData.listGuildChannels(guildId, 'complete'));
+		this.deleteChannelRow =
+			deps.deleteChannel ??
+			((channelId, guildId, type) => this.deps.channelRepository.channelData.delete(channelId, guildId, type));
+		this.deleteChannelMessages =
+			deps.deleteChannelMessages ??
+			((channelId) => this.deps.channelRepository.messages.deleteAllChannelMessages(channelId));
 	}
 
 	async ensureMirror(params: EnsureMirrorParams): Promise<FederationMirrorResult> {
@@ -400,6 +453,77 @@ export class FederationMirrorService implements IFederationMirrorService {
 		);
 		if (!created || rolesChanged) await this.reloadGuild(guildId);
 		return {guildId, channel};
+	}
+
+	async updateGuild(params: UpdateMirrorGuildParams): Promise<Guild | null> {
+		const guildLocalId = await this.deps.remoteRepository.getLocalId(params.origin, 'guild', params.remoteGuildId);
+		if (guildLocalId === null) return null;
+		const guildId = createGuildID(guildLocalId);
+		const guild = await this.deps.guildRepository.findUnique(guildId);
+		if (!guild) return null;
+		const name = normalizeGuildName(params.guildName, params.origin);
+		if (guild.name === name) return guild;
+		const updated = await this.updateGuildRow(guildId, {name}, guild.toRow());
+		await this.reloadGuild(guildId);
+		return updated;
+	}
+
+	async deleteGuild(params: DeleteMirrorGuildParams): Promise<Guild | null> {
+		const guildLocalId = await this.deps.remoteRepository.getLocalId(params.origin, 'guild', params.remoteGuildId);
+		if (guildLocalId === null) return null;
+		const guildId = createGuildID(guildLocalId);
+		const guild = await this.deps.guildRepository.findUnique(guildId);
+		if (!guild) return null;
+		const channels = await this.listGuildChannels(guildId);
+		for (const channel of channels) {
+			await this.deleteChannelMessages(channel.id);
+			await this.deleteChannelRow(channel.id, guildId, channel.type);
+		}
+		await this.deleteGuildRow(guildId, guild.ownerId);
+		try {
+			await this.deps.gatewayService.stopGuild(guildId);
+		} catch (error) {
+			this.logger.warn({err: error, guildId}, 'Failed to stop federated mirror guild in the gateway');
+		}
+		return guild;
+	}
+
+	async updateChannel(params: UpdateMirrorChannelParams): Promise<Channel | null> {
+		const resolved = await this.resolveMirrorChannel(params.origin, params.remoteGuildId, params.remoteChannelId);
+		if (resolved === null) return null;
+		const {channel, guildId} = resolved;
+		const name = normalizeChannelName(params.channelName, params.remoteChannelId);
+		const type = normalizeChannelType(params.channelType);
+		if (channel.name === name && channel.type === type) return channel;
+		const oldRow = channel.toRow();
+		const updated = await this.upsertChannel({...oldRow, name, type}, oldRow);
+		await this.reloadGuild(guildId);
+		return updated;
+	}
+
+	async deleteChannel(params: DeleteMirrorChannelParams): Promise<Channel | null> {
+		const resolved = await this.resolveMirrorChannel(params.origin, params.remoteGuildId, params.remoteChannelId);
+		if (resolved === null) return null;
+		const {channel, guildId} = resolved;
+		await this.deleteChannelMessages(channel.id);
+		await this.deleteChannelRow(channel.id, guildId, channel.type);
+		await this.reloadGuild(guildId);
+		return channel;
+	}
+
+	private async resolveMirrorChannel(
+		origin: string,
+		remoteGuildId: string,
+		remoteChannelId: string,
+	): Promise<{channel: Channel; guildId: GuildID} | null> {
+		const guildLocalId = await this.deps.remoteRepository.getLocalId(origin, 'guild', remoteGuildId);
+		const channelLocalId = await this.deps.remoteRepository.getLocalId(origin, 'channel', remoteChannelId);
+		if (guildLocalId === null || channelLocalId === null) return null;
+		const guildId = createGuildID(guildLocalId);
+		if (!(await this.deps.guildRepository.findUnique(guildId))) return null;
+		const channel = await this.deps.channelRepository.channelData.findUnique(createChannelID(channelLocalId));
+		if (!channel || channel.guildId === null || channel.guildId.toString() !== guildId.toString()) return null;
+		return {channel, guildId};
 	}
 
 	private async ensureGuild(

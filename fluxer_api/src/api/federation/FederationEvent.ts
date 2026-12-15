@@ -14,7 +14,14 @@ const SIGNATURE_PATTERN = /^ed25519:[A-Za-z0-9_-]+={0,2}$/;
 
 type JsonValue = string | number | boolean | null | Array<JsonValue> | {[key: string]: JsonValue};
 type FederationEventPayload = Record<string, JsonValue>;
-export type FederationEventType = 'message.create' | 'message.edit' | 'message.delete';
+export type FederationEventType =
+	| 'message.create'
+	| 'message.edit'
+	| 'message.delete'
+	| 'guild.update'
+	| 'guild.delete'
+	| 'channel.update'
+	| 'channel.delete';
 
 interface UnsignedFederationEvent {
 	v: 1;
@@ -91,7 +98,15 @@ export class FederationEventError extends Error {
 }
 
 function isFederationEventType(value: string): value is FederationEventType {
-	return value === 'message.create' || value === 'message.edit' || value === 'message.delete';
+	return (
+		value === 'message.create' ||
+		value === 'message.edit' ||
+		value === 'message.delete' ||
+		value === 'guild.update' ||
+		value === 'guild.delete' ||
+		value === 'channel.update' ||
+		value === 'channel.delete'
+	);
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

@@ -22,7 +22,7 @@ import type {FederationDeliveryResult, IFederationTransport} from '@app/api/fede
 import type {Channel} from '@app/api/models/Channel';
 import type {Message} from '@app/api/models/Message';
 import type {User} from '@app/api/models/User';
-import {MessageTypes, Permissions} from '@fluxer/constants/src/ChannelConstants';
+import {ChannelTypes, MessageTypes, Permissions} from '@fluxer/constants/src/ChannelConstants';
 import type {GuildResponse} from '@fluxer/schema/src/domains/guild/GuildResponseSchemas';
 import {describe, expect, it} from 'vitest';
 
@@ -341,6 +341,67 @@ describe('FederationOutboxService enqueue', () => {
 			{id: '600', type: 0, allow: Permissions.VIEW_CHANNEL.toString(), deny: '0'},
 			{id: '1', type: 1, allow: Permissions.VIEW_CHANNEL.toString(), deny: '0'},
 		]);
+	});
+
+	it('stores guild update and delete events with deterministic ids', async () => {
+		const {service, repository, kv} = createService();
+
+		await service.enqueueGuildUpdated({guild: {id: '100', name: 'Equipo'}});
+		await service.enqueueGuildDeleted({guildId: '100'});
+
+		expect(kv.seq).toBe(2);
+		const updateRow = storedRow(repository, '100_guild_update_1');
+		expect(updateRow.type).toBe('guild.update');
+		expect(JSON.parse(updateRow.payload)).toEqual({
+			guild: {origin: 'chat-a.example.org', id: '100', name: 'Equipo'},
+		});
+		const deleteRow = storedRow(repository, '100_guild_delete_2');
+		expect(deleteRow.type).toBe('guild.delete');
+		expect(JSON.parse(deleteRow.payload)).toEqual({
+			guild: {origin: 'chat-a.example.org', id: '100'},
+		});
+	});
+
+	it('stores channel events only for mirrorable channel types', async () => {
+		const {service, repository} = createService();
+		const textChannel = {
+			id: 200n,
+			guildId: 100n,
+			name: 'general',
+			type: ChannelTypes.GUILD_TEXT,
+		} as unknown as Channel;
+		const voiceChannel = {...textChannel, id: 201n, type: ChannelTypes.GUILD_VOICE} as unknown as Channel;
+
+		await service.enqueueChannelUpdated({channel: textChannel});
+		await service.enqueueChannelUpdated({channel: voiceChannel});
+		await service.enqueueChannelDeleted({channel: voiceChannel});
+
+		expect(repository.rows.size).toBe(2);
+		const updateRow = storedRow(repository, '200_channel_update_1');
+		expect(updateRow.type).toBe('channel.update');
+		expect(JSON.parse(updateRow.payload)).toEqual({
+			guild: {origin: 'chat-a.example.org', id: '100'},
+			channel: {origin: 'chat-a.example.org', id: '200', name: 'general', type: ChannelTypes.GUILD_TEXT},
+		});
+		const deleteRow = storedRow(repository, '201_channel_delete_2');
+		expect(deleteRow.type).toBe('channel.delete');
+		expect(JSON.parse(deleteRow.payload)).toEqual({
+			guild: {origin: 'chat-a.example.org', id: '100'},
+			channel: {origin: 'chat-a.example.org', id: '201', type: ChannelTypes.GUILD_VOICE},
+		});
+	});
+
+	it('does not enqueue guild or channel events outside the allowlist', async () => {
+		const {service, repository, kv} = createService({config: {guildIds: new Set(['999'])}});
+
+		await service.enqueueGuildUpdated({guild: {id: '100', name: 'Equipo'}});
+		await service.enqueueGuildDeleted({guildId: '100'});
+		await service.enqueueChannelDeleted({
+			channel: {id: 200n, guildId: 100n, name: 'general', type: ChannelTypes.GUILD_TEXT} as unknown as Channel,
+		});
+
+		expect(repository.rows.size).toBe(0);
+		expect(kv.seq).toBe(0);
 	});
 
 	it('does not duplicate rows when the same message is enqueued twice', async () => {

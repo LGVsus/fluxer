@@ -15,6 +15,7 @@ import type {MessagePersistenceService} from '@app/api/channel/services/message/
 import {ThreadModifyService} from '@app/api/channel/services/thread/ThreadModifyService';
 import {pickThreadParentSettings} from '@app/api/channel/services/thread/ThreadParentSettings';
 import type {ThreadViewer} from '@app/api/experiment/ChannelThreadsGate';
+import type {FederationOutboxService} from '@app/api/federation/FederationOutboxService';
 import type {GuildAuditLogService} from '@app/api/guild/GuildAuditLogService';
 import type {GuildRepository} from '@app/api/guild/repositories/GuildRepository';
 import type {AvatarService} from '@app/api/infrastructure/AvatarService';
@@ -76,6 +77,7 @@ export class ChannelDataService {
 		limitConfigService: LimitConfigService,
 		rateLimitService: IRateLimitService,
 		cacheService: ICacheService,
+		federationOutbox?: FederationOutboxService,
 	) {
 		this.utils = new ChannelUtilsService(
 			channelRepository,
@@ -103,6 +105,7 @@ export class ChannelDataService {
 			rateLimitService,
 			cacheService,
 			snowflakeService,
+			federationOutbox,
 		);
 		this.threadModify = new ThreadModifyService({
 			channelRepository,
