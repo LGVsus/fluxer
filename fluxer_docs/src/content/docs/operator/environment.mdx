@@ -102,6 +102,10 @@ The public half of the VAPID key pair for browser push notifications, as unpadde
 
 The private half of the VAPID key pair for browser push notifications, as unpadded base64url of the 32-byte P-256 private key. The value is 43 characters long. It must match `FLUXER_VAPID_PUBLIC_KEY`. Set the pair once before the first start and never change it. Keep it secret.
 
+### `FLUXER_FEDERATION_PRIVATE_KEY`
+
+The Ed25519 private key this instance signs federation events with, as unpadded base64url. Keep it secret and rotate it with the key id. Keep it secret. With rexctl, use `rexctl config set FLUXER_FEDERATION_PRIVATE_KEY`.
+
 ## Compose files
 
 The optional compose files change how Fluxer runs. To use one, list it after `docker-compose.yml` in `COMPOSE_FILE`, such as `COMPOSE_FILE=docker-compose.yml:docker-compose.proxy.yml`.
