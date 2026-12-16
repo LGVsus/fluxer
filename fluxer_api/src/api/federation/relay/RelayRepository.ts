@@ -2,7 +2,12 @@
 
 import {deleteOneOrMany, executeConditional, fetchMany, upsertOne} from '@app/api/database/CassandraQueryExecution';
 import {Db} from '@app/api/database/CassandraTypes';
-import type {RelayAckRow, RelayEventRow, RelayInstanceState, RelayInstanceRow} from '@app/api/database/types/RelayTypes';
+import type {
+	RelayAckRow,
+	RelayEventRow,
+	RelayInstanceRow,
+	RelayInstanceState,
+} from '@app/api/database/types/RelayTypes';
 import {RelayAcks, RelayEvents, RelayInstances} from '@app/api/Tables';
 
 export interface IRelayRepository {

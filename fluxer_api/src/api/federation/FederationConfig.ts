@@ -25,7 +25,7 @@ export interface FederationPeerConfig {
 	publicKey: KeyObject;
 }
 
-export interface FederationRelayConfig {
+interface FederationRelayConfig {
 	baseUrl: string;
 	syncTimeoutMs: number;
 }
@@ -197,11 +197,7 @@ function parseUserIds(raw: string | undefined): Array<UserID> {
 function parseRelay(env: NodeJS.ProcessEnv): FederationRelayConfig | null {
 	const raw = readTrimmed(env, 'FLUXER_FEDERATION_RELAY_URL');
 	if (raw === undefined) return null;
-	const syncTimeoutMs = readInteger(
-		env,
-		'FLUXER_FEDERATION_RELAY_SYNC_TIMEOUT_MS',
-		DEFAULT_RELAY_SYNC_TIMEOUT_MS,
-	);
+	const syncTimeoutMs = readInteger(env, 'FLUXER_FEDERATION_RELAY_SYNC_TIMEOUT_MS', DEFAULT_RELAY_SYNC_TIMEOUT_MS);
 	if (syncTimeoutMs < MIN_RELAY_SYNC_TIMEOUT_MS || syncTimeoutMs > MAX_RELAY_SYNC_TIMEOUT_MS) {
 		throw new Error('FLUXER_FEDERATION_RELAY_SYNC_TIMEOUT_MS must be between 60000 and 31536000000');
 	}

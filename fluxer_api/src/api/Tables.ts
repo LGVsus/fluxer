@@ -155,14 +155,6 @@ import {
 	type FederationRemoteEntityRow,
 } from '@app/api/database/types/FederationTypes';
 import {
-	RELAY_ACK_COLUMNS,
-	RELAY_EVENT_COLUMNS,
-	RELAY_INSTANCE_COLUMNS,
-	type RelayAckRow,
-	type RelayEventRow,
-	type RelayInstanceRow,
-} from '@app/api/database/types/RelayTypes';
-import {
 	GUILD_DISCOVERY_BY_STATUS_COLUMNS,
 	GUILD_DISCOVERY_COLUMNS,
 	type GuildDiscoveryByStatusRow,
@@ -264,6 +256,14 @@ import {
 	VISIONARY_SLOT_COLUMNS,
 	type VisionarySlotRow,
 } from '@app/api/database/types/PaymentTypes';
+import {
+	RELAY_ACK_COLUMNS,
+	RELAY_EVENT_COLUMNS,
+	RELAY_INSTANCE_COLUMNS,
+	type RelayAckRow,
+	type RelayEventRow,
+	type RelayInstanceRow,
+} from '@app/api/database/types/RelayTypes';
 import {
 	DSA_REPORT_EMAIL_VERIFICATION_COLUMNS,
 	DSA_REPORT_TICKET_COLUMNS,

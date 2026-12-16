@@ -5,10 +5,7 @@ import {
 	generateFederationKeyPair,
 	signFederationBytes,
 } from '@app/api/federation/FederationCrypto';
-import {
-	buildRelayRequestSigningBytes,
-	verifyRelayRequestAuth,
-} from '@app/api/federation/relay/RelayAuth';
+import {buildRelayRequestSigningBytes, verifyRelayRequestAuth} from '@app/api/federation/relay/RelayAuth';
 import {loadRelayConfig} from '@app/api/federation/relay/RelayConfig';
 import {describe, expect, it} from 'vitest';
 

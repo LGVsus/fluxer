@@ -18,8 +18,8 @@ import {
 	type FederationOutboxLogger,
 	FederationOutboxService,
 } from '@app/api/federation/FederationOutboxService';
-import {FEDERATION_RELAY_TARGET_ID} from '@app/api/federation/relay/RelayTransport';
 import type {FederationDeliveryResult, IFederationTransport} from '@app/api/federation/FederationTransport';
+import {FEDERATION_RELAY_TARGET_ID} from '@app/api/federation/relay/RelayTransport';
 import type {Channel} from '@app/api/models/Channel';
 import type {Message} from '@app/api/models/Message';
 import type {User} from '@app/api/models/User';
@@ -566,9 +566,9 @@ describe('FederationOutboxService drain', () => {
 		await service.drainPeer(PEER_ID);
 
 		expect(repository.rows.size).toBe(0);
-		expect(
-			logger.warnings.some((entry) => entry.message === 'Dropping federation event after retention window'),
-		).toBe(true);
+		expect(logger.warnings.some((entry) => entry.message === 'Dropping federation event after retention window')).toBe(
+			true,
+		);
 	});
 
 	it('drops the row on a non-retryable 4xx', async () => {

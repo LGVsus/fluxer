@@ -13,7 +13,7 @@ export interface RelaySyncLogger {
 	warn(obj: unknown, message?: string): void;
 }
 
-export interface RelayIncomingApplier {
+interface RelayIncomingApplier {
 	receive(
 		event: unknown,
 		headers: {keyId: string; origin: string},
@@ -70,8 +70,7 @@ export class RelaySyncService {
 		if (origins.length === 0) return;
 		const now = this.now();
 		const lastSyncAt = await this.deps.cursor.getLastSyncAt();
-		const canAutoResync =
-			lastSyncAt === null || now.getTime() - lastSyncAt.getTime() <= relay.syncTimeoutMs;
+		const canAutoResync = lastSyncAt === null || now.getTime() - lastSyncAt.getTime() <= relay.syncTimeoutMs;
 		let resyncAttempted = false;
 
 		const resyncFromLocalCursors = async (): Promise<boolean> => {
@@ -84,10 +83,7 @@ export class RelaySyncService {
 			try {
 				const response = await this.deps.transport.resync({cursors});
 				if (response.status < 200 || response.status >= 300) {
-					this.logger?.warn(
-						{status: response.status, error: response.body?.error},
-						'Relay resync failed',
-					);
+					this.logger?.warn({status: response.status, error: response.body?.error}, 'Relay resync failed');
 					return false;
 				}
 				this.logger?.info({origins}, 'Relay instance resynced from local cursors');

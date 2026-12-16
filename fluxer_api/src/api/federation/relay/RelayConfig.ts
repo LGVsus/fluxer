@@ -79,13 +79,7 @@ function readInteger(env: NodeJS.ProcessEnv, name: string, fallback: number): nu
 	return value;
 }
 
-function readBoundedInteger(
-	env: NodeJS.ProcessEnv,
-	name: string,
-	fallback: number,
-	min: number,
-	max: number,
-): number {
+function readBoundedInteger(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number, max: number): number {
 	const value = readInteger(env, name, fallback);
 	if (value < min || value > max) {
 		throw new Error(`${name} must be between ${min} and ${max}`);
@@ -189,13 +183,7 @@ export function loadRelayConfig(env: NodeJS.ProcessEnv = process.env): RelayConf
 			MIN_PENDING_BYTES_QUOTA,
 			MAX_PENDING_BYTES_QUOTA,
 		),
-		pullLimit: readBoundedInteger(
-			env,
-			'FLUXER_RELAY_PULL_LIMIT',
-			DEFAULT_PULL_LIMIT,
-			MIN_PULL_LIMIT,
-			MAX_PULL_LIMIT,
-		),
+		pullLimit: readBoundedInteger(env, 'FLUXER_RELAY_PULL_LIMIT', DEFAULT_PULL_LIMIT, MIN_PULL_LIMIT, MAX_PULL_LIMIT),
 		requestSkewMs: readBoundedInteger(
 			env,
 			'FLUXER_RELAY_REQUEST_SKEW_MS',

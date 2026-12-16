@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type {Context} from 'hono';
+import {verifyRelayRequestAuth} from '@app/api/federation/relay/RelayAuth';
+import {getRelayConfig} from '@app/api/federation/relay/RelayConfig';
 import {RateLimitMiddleware} from '@app/api/middleware/RateLimitMiddleware';
 import {getRelayService} from '@app/api/middleware/ServiceSingletons';
 import {RateLimitConfigs} from '@app/api/RateLimitConfig';
-import {getRelayConfig} from '@app/api/federation/relay/RelayConfig';
-import {verifyRelayRequestAuth} from '@app/api/federation/relay/RelayAuth';
 import type {HonoApp, HonoEnv} from '@app/api/types/HonoEnv';
+import type {Context} from 'hono';
+import type {ContentfulStatusCode} from 'hono/utils/http-status';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -54,7 +55,7 @@ export function RelayController(app: HonoApp) {
 			return ctx.json({error: 'invalid_json'}, 400);
 		}
 		const result = await getRelayService().receive(body, {keyId, origin});
-		if (!result.ok) return ctx.json({error: result.reason}, result.status);
+		if (!result.ok) return ctx.json({error: result.reason}, result.status as ContentfulStatusCode);
 		return ctx.json({ok: true, duplicate: result.duplicate}, 202);
 	});
 
@@ -93,7 +94,7 @@ export function RelayController(app: HonoApp) {
 			afterSeq: afterSeqValue ?? 0,
 			limit: limitValue,
 		});
-		if (!result.ok) return ctx.json({error: result.reason}, result.status);
+		if (!result.ok) return ctx.json({error: result.reason}, result.status as ContentfulStatusCode);
 		return ctx.json({ok: true, events: result.events, next_seq: result.nextSeq, has_more: result.hasMore});
 	});
 
@@ -122,7 +123,7 @@ export function RelayController(app: HonoApp) {
 			origin: body.origin,
 			seq: body.seq,
 		});
-		if (!result.ok) return ctx.json({error: result.reason}, result.status);
+		if (!result.ok) return ctx.json({error: result.reason}, result.status as ContentfulStatusCode);
 		return ctx.json({ok: true, acked_seq: result.ackedSeq});
 	});
 
@@ -153,7 +154,7 @@ export function RelayController(app: HonoApp) {
 			cursors[origin] = seq;
 		}
 		const result = await getRelayService().resync(auth.participant.instanceId, {cursors});
-		if (!result.ok) return ctx.json({error: result.reason}, result.status);
+		if (!result.ok) return ctx.json({error: result.reason}, result.status as ContentfulStatusCode);
 		return ctx.json({ok: true, state: result.state, last_sync_at: result.lastSyncAt.toISOString()});
 	});
 }

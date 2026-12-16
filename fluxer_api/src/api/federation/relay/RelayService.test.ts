@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type {RelayAckRow, RelayEventRow, RelayInstanceState, RelayInstanceRow} from '@app/api/database/types/RelayTypes';
+import type {
+	RelayAckRow,
+	RelayEventRow,
+	RelayInstanceRow,
+	RelayInstanceState,
+} from '@app/api/database/types/RelayTypes';
 import {
 	exportFederationPublicKey,
 	type FederationKeyPair,
@@ -87,7 +92,11 @@ class MemoryRelayRepository implements IRelayRepository {
 		if (!partition) return [];
 		return [...partition.values()]
 			.filter((row) => row.seq > afterSeq)
-			.sort((a, b) => (a.seq < b.seq ? -1 : a.seq > b.seq ? 1 : 0))
+			.sort((a, b) => {
+				if (a.seq < b.seq) return -1;
+				if (a.seq > b.seq) return 1;
+				return 0;
+			})
 			.slice(0, limit)
 			.map((row) => ({...row}));
 	}

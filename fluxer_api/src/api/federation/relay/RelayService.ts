@@ -3,8 +3,8 @@
 import type {RelayEventRow, RelayInstanceState} from '@app/api/database/types/RelayTypes';
 import {type SignedFederationEvent, verifyFederationEvent} from '@app/api/federation/FederationEvent';
 import type {RelayConfig} from '@app/api/federation/relay/RelayConfig';
-import type {IRelayRepository} from '@app/api/federation/relay/RelayRepository';
 import {relayEventsTotal} from '@app/api/federation/relay/RelayMetrics';
+import type {IRelayRepository} from '@app/api/federation/relay/RelayRepository';
 
 const INITIAL_SEQ = -1n;
 const MAX_KEY_ID_LENGTH = 128;
@@ -27,9 +27,7 @@ export interface RelayIncomingHeaders {
 	origin: string;
 }
 
-export type RelayReceiveResult =
-	| {ok: true; duplicate: boolean}
-	| {ok: false; reason: string; status: number};
+export type RelayReceiveResult = {ok: true; duplicate: boolean} | {ok: false; reason: string; status: number};
 
 export interface RelayPullRequest {
 	origin: string;
@@ -41,9 +39,7 @@ export type RelayPullResult =
 	| {ok: true; events: Array<SignedFederationEvent>; nextSeq: number; hasMore: boolean}
 	| {ok: false; reason: string; status: number};
 
-export type RelayAckResult =
-	| {ok: true; ackedSeq: number}
-	| {ok: false; reason: string; status: number};
+export type RelayAckResult = {ok: true; ackedSeq: number} | {ok: false; reason: string; status: number};
 
 export type RelayResyncResult =
 	| {ok: true; state: 'synced'; lastSyncAt: Date}
@@ -107,11 +103,7 @@ export class RelayService {
 		await this.repository.putInstanceState(instanceId, 'synced', now, now);
 	}
 
-	async receive(
-		event: unknown,
-		headers: RelayIncomingHeaders,
-		now: Date = this.now(),
-	): Promise<RelayReceiveResult> {
+	async receive(event: unknown, headers: RelayIncomingHeaders, now: Date = this.now()): Promise<RelayReceiveResult> {
 		if (!this.config.enabled) return failed(404, 'relay_disabled');
 		const participant = this.config.participantById.get(headers.origin);
 		if (!participant) {
@@ -203,7 +195,7 @@ export class RelayService {
 		if (!this.config.participantById.has(instanceId)) return failed(403, 'unknown_instance');
 		if (!this.config.participantById.has(request.origin)) return failed(400, 'unknown_origin');
 		if (!isNonNegativeSafeInteger(request.afterSeq)) return failed(400, 'invalid_cursor');
-		if (await this.getInstanceState(instanceId, now) !== 'synced') {
+		if ((await this.getInstanceState(instanceId, now)) !== 'synced') {
 			return failed(409, 'instance_desynced');
 		}
 		const limit = Math.min(
@@ -261,14 +253,14 @@ export class RelayService {
 		if (!this.config.participantById.has(instanceId)) return failed(403, 'unknown_instance');
 		if (!this.config.participantById.has(request.origin)) return failed(400, 'unknown_origin');
 		if (!isNonNegativeSafeInteger(request.seq)) return failed(400, 'invalid_cursor');
-		if (await this.getInstanceState(instanceId, now) !== 'synced') {
+		if ((await this.getInstanceState(instanceId, now)) !== 'synced') {
 			return failed(409, 'instance_desynced');
 		}
 		const seq = BigInt(request.seq);
 		const existing = await this.repository.getAck(request.origin, instanceId);
 		let ackedSeq = seq;
 		if (existing) {
-			ackedSeq = existing.last_acked_seq > seq ? existing.last_acked_seq : seq;
+			if (existing.last_acked_seq > seq) ackedSeq = existing.last_acked_seq;
 		}
 		if (!existing || ackedSeq !== existing.last_acked_seq) {
 			await this.repository.putAck(request.origin, instanceId, ackedSeq, now);
@@ -313,7 +305,7 @@ export class RelayService {
 			const requiredAckInstances: Array<string> = [];
 			for (const participant of this.config.participants) {
 				if (participant.instanceId === origin) continue;
-				if (await this.getInstanceState(participant.instanceId, now) === 'synced') {
+				if ((await this.getInstanceState(participant.instanceId, now)) === 'synced') {
 					requiredAckInstances.push(participant.instanceId);
 				}
 			}
@@ -321,7 +313,10 @@ export class RelayService {
 			if (requiredAckInstances.length > 0) {
 				ackFloor = requiredAckInstances
 					.map((instanceId) => ackByInstance.get(instanceId) ?? INITIAL_SEQ)
-					.reduce((min, seq) => (seq < min ? seq : min));
+					.reduce((min, seq) => {
+						if (seq < min) return seq;
+						return min;
+					});
 			}
 			let cursor = INITIAL_SEQ;
 			while (true) {

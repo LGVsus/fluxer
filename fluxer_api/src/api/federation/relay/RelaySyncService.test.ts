@@ -214,7 +214,7 @@ describe('RelaySyncService', () => {
 		cursor.lastSyncAt = NOW;
 		cursor.seqs.set(ORIGIN_B, 3);
 		let attempts = 0;
-		transport.pullHandler = (input) => {
+		transport.pullHandler = (_input) => {
 			attempts++;
 			if (attempts === 1) {
 				return {status: 409, body: {error: 'instance_desynced'}};

@@ -561,10 +561,7 @@ export class FederationOutboxService {
 		const results = await Promise.allSettled(targetIds.map((targetInstanceId) => this.drainPeer(targetInstanceId)));
 		for (const [index, result] of results.entries()) {
 			if (result.status === 'rejected') {
-				this.deps.logger.warn(
-					{peer: targetIds[index], error: result.reason},
-					'Failed to drain federation outbox peer',
-				);
+				this.deps.logger.warn({peer: targetIds[index], error: result.reason}, 'Failed to drain federation outbox peer');
 			}
 		}
 	}

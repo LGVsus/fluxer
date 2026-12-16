@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {
-	exportFederationPublicKey,
-	generateFederationKeyPair,
-} from '@app/api/federation/FederationCrypto';
+import {exportFederationPublicKey, generateFederationKeyPair} from '@app/api/federation/FederationCrypto';
 import {loadRelayConfig} from '@app/api/federation/relay/RelayConfig';
 import {describe, expect, it} from 'vitest';
 

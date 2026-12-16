@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type {KeyObject} from 'node:crypto';
-import type {SignedFederationEvent} from '@app/api/federation/FederationEvent';
 import {signFederationBytes} from '@app/api/federation/FederationCrypto';
+import type {SignedFederationEvent} from '@app/api/federation/FederationEvent';
 import {buildRelayRequestSigningBytes} from '@app/api/federation/relay/RelayAuth';
 
 export interface RelayPullBody {

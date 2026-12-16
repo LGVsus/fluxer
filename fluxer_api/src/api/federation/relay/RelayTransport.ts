@@ -14,7 +14,10 @@ export interface HttpRelayTransportOptions {
 export class HttpRelayTransport implements IFederationTransport {
 	constructor(private readonly options: HttpRelayTransportOptions) {}
 
-	async send(_peer: {instanceId: string; baseUrl: string}, event: SignedFederationEvent): Promise<FederationDeliveryResult> {
+	async send(
+		_peer: {instanceId: string; baseUrl: string},
+		event: SignedFederationEvent,
+	): Promise<FederationDeliveryResult> {
 		const response = await fetch(`${this.options.baseUrl}/relay/v1/events`, {
 			method: 'POST',
 			headers: {

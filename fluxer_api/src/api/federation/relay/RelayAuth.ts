@@ -28,10 +28,7 @@ export function buildRelayRequestSigningBytes(input: {
 	body: string;
 }): Uint8Array {
 	const bodyHash = createHash('sha256').update(input.body, 'utf8').digest('hex');
-	return Buffer.from(
-		`${input.method.toUpperCase()}\n${input.path}\n${input.timestamp}\n${bodyHash}`,
-		'utf8',
-	);
+	return Buffer.from(`${input.method.toUpperCase()}\n${input.path}\n${input.timestamp}\n${bodyHash}`, 'utf8');
 }
 
 export function verifyRelayRequestAuth(input: RelayRequestAuthInput): RelayRequestAuthResult {
