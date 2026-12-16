@@ -43,7 +43,7 @@ function buildConfig(overrides: Partial<FederationConfig> = {}): FederationConfi
 		mirrorGuilds: false,
 		mirrorLocalUserIds: [],
 		timeoutMs: 1_000,
-		maxAttempts: 3,
+		retentionMs: 30 * 24 * 60 * 60 * 1000,
 		retryBaseMs: 1_000,
 		retryMaxMs: 10_000,
 		...overrides,

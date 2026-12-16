@@ -18,6 +18,7 @@ import {
 	type FederationOutboxLogger,
 	FederationOutboxService,
 } from '@app/api/federation/FederationOutboxService';
+import {FEDERATION_RELAY_TARGET_ID} from '@app/api/federation/relay/RelayTransport';
 import type {FederationDeliveryResult, IFederationTransport} from '@app/api/federation/FederationTransport';
 import type {Channel} from '@app/api/models/Channel';
 import type {Message} from '@app/api/models/Message';
@@ -131,7 +132,7 @@ function buildConfig(overrides: Partial<FederationConfig> = {}): FederationConfi
 		mirrorGuilds: false,
 		mirrorLocalUserIds: [],
 		timeoutMs: 1_000,
-		maxAttempts: 3,
+		retentionMs: 30 * 24 * 60 * 60 * 1000,
 		retryBaseMs: 1_000,
 		retryMaxMs: 10_000,
 		...overrides,
@@ -163,9 +164,11 @@ function createService(
 	options: {
 		config?: Partial<FederationConfig>;
 		transport?: FakeTransport;
+		relayTransport?: FakeTransport;
 		repository?: FakeRepository;
 		kv?: FakeKV;
 		logger?: FakeLogger;
+		now?: () => Date;
 		random?: () => number;
 		listGuildRoles?: (guildId: string) => Promise<Array<FederationOutboxGuildRole>>;
 	} = {},
@@ -173,12 +176,14 @@ function createService(
 	service: FederationOutboxService;
 	config: FederationConfig;
 	transport: FakeTransport;
+	relayTransport: FakeTransport | undefined;
 	repository: FakeRepository;
 	kv: FakeKV;
 	logger: FakeLogger;
 } {
 	const config = buildConfig(options.config);
 	const transport = options.transport ?? new FakeTransport();
+	const relayTransport = options.relayTransport;
 	const repository = options.repository ?? new FakeRepository();
 	const kv = options.kv ?? new FakeKV();
 	const logger = options.logger ?? new FakeLogger();
@@ -187,13 +192,14 @@ function createService(
 		repository,
 		kv,
 		transport,
+		relayTransport,
 		logger,
-		now: () => NOW,
+		now: options.now ?? (() => NOW),
 		random: options.random ?? (() => 0.5),
 		lockToken: () => 'lock-token',
 		listGuildRoles: options.listGuildRoles,
 	});
-	return {service, config, transport, repository, kv, logger};
+	return {service, config, transport, relayTransport, repository, kv, logger};
 }
 
 async function enqueue(service: FederationOutboxService, message = buildMessage()): Promise<void> {
@@ -268,6 +274,21 @@ describe('FederationOutboxService enqueue', () => {
 				reply_to: null,
 			},
 		});
+	});
+
+	it('stores an additional parallel copy for the relay', async () => {
+		const relayTransport = new FakeTransport();
+		const {service, repository} = createService({
+			config: {relay: {baseUrl: 'https://relay.example.org', syncTimeoutMs: 60_000}},
+			relayTransport,
+		});
+
+		await enqueue(service);
+
+		expect(repository.rows.size).toBe(2);
+		expect([...repository.rows.values()].map((row) => row.target_instance_id).sort()).toEqual(
+			[FEDERATION_RELAY_TARGET_ID, PEER_ID].sort(),
+		);
 	});
 
 	it('includes guild roles and channel permission overwrites when mirroring', async () => {
@@ -482,6 +503,24 @@ describe('FederationOutboxService drain', () => {
 		expect(repository.rows.size).toBe(0);
 	});
 
+	it('delivers the relay copy in parallel without being blocked by a failing peer', async () => {
+		const peerTransport = new FakeTransport();
+		peerTransport.error = new Error('peer offline');
+		const relayTransport = new FakeTransport();
+		const {service, repository} = createService({
+			config: {relay: {baseUrl: 'https://relay.example.org', syncTimeoutMs: 60_000}},
+			transport: peerTransport,
+			relayTransport,
+		});
+		await enqueue(service);
+
+		await service.drainAllPeers();
+
+		expect(relayTransport.sent).toHaveLength(1);
+		expect(relayTransport.sent[0]!.peerId).toBe(FEDERATION_RELAY_TARGET_ID);
+		expect([...repository.rows.values()].map((row) => row.target_instance_id)).toEqual([PEER_ID]);
+	});
+
 	it('keeps the row and schedules a retry after a 500', async () => {
 		const {service, repository, transport} = createService();
 		transport.statusFor = () => 500;
@@ -495,16 +534,40 @@ describe('FederationOutboxService drain', () => {
 		expect(row.last_error).toContain('500');
 	});
 
-	it('drops the row after exhausting retries', async () => {
-		const {service, repository, transport, logger} = createService({config: {maxAttempts: 1}});
+	it('keeps retrying inside the retention window without an attempt limit', async () => {
+		let now = new Date(NOW);
+		const {service, repository, transport} = createService({
+			config: {retentionMs: 60_000, retryBaseMs: 100, retryMaxMs: 100},
+			now: () => now,
+		});
 		transport.statusFor = () => 500;
 		await enqueue(service);
+
+		for (let attempt = 0; attempt < 20; attempt++) {
+			await service.drainPeer(PEER_ID);
+			now = new Date(storedRow(repository).next_attempt_at.getTime());
+		}
+
+		expect(repository.rows.size).toBe(1);
+		expect(storedRow(repository).attempts).toBe(20);
+	});
+
+	it('drops the row after the retention window', async () => {
+		let now = new Date(NOW);
+		const {service, repository, transport, logger} = createService({
+			config: {retentionMs: 60_000, retryBaseMs: 100, retryMaxMs: 100},
+			now: () => now,
+		});
+		transport.statusFor = () => 500;
+		await enqueue(service);
+		await service.drainPeer(PEER_ID);
+		now = new Date(storedRow(repository).created_at.getTime() + 60_000);
 
 		await service.drainPeer(PEER_ID);
 
 		expect(repository.rows.size).toBe(0);
 		expect(
-			logger.warnings.some((entry) => entry.message === 'Dropping federation event after exhausting retries'),
+			logger.warnings.some((entry) => entry.message === 'Dropping federation event after retention window'),
 		).toBe(true);
 	});
 

@@ -12,6 +12,11 @@ export interface FederationIncomingHeaders {
 	origin: string;
 }
 
+export interface FederationIncomingOptions {
+	now?: Date;
+	maxClockSkewMs?: number;
+}
+
 export interface FederationIncomingResult {
 	ok: boolean;
 	reason?: string;
@@ -43,7 +48,11 @@ export class FederationIncomingService implements IFederationIncomingService {
 		private readonly cursor: IFederationInboxCursor = NOOP_CURSOR,
 	) {}
 
-	async receive(event: unknown, headers: FederationIncomingHeaders): Promise<FederationIncomingResult> {
+	async receive(
+		event: unknown,
+		headers: FederationIncomingHeaders,
+		options: FederationIncomingOptions = {},
+	): Promise<FederationIncomingResult> {
 		if (!this.config.enabled) {
 			return {ok: false, reason: 'federation_disabled'};
 		}
@@ -51,7 +60,11 @@ export class FederationIncomingService implements IFederationIncomingService {
 		if (!peer) {
 			return {ok: false, reason: 'unknown_origin'};
 		}
-		const verification = verifyFederationEvent(event, {publicKey: peer.publicKey});
+		const verification = verifyFederationEvent(event, {
+			publicKey: peer.publicKey,
+			now: options.now,
+			maxClockSkewMs: options.maxClockSkewMs,
+		});
 		if (!verification.ok) {
 			return {ok: false, reason: verification.reason};
 		}

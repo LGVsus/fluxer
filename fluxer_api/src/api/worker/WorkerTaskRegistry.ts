@@ -16,6 +16,7 @@ import batchGuildAuditLogMessageDeletes from '@app/api/worker/tasks/BatchGuildAu
 import bulkDeleteSelfMessagesImmediate from '@app/api/worker/tasks/BulkDeleteSelfMessagesImmediate';
 import bulkDeleteUserMessages from '@app/api/worker/tasks/BulkDeleteUserMessages';
 import clearAuthenticatedReporterEmails from '@app/api/worker/tasks/ClearAuthenticatedReporterEmails';
+import cleanupFederationRelay from '@app/api/worker/tasks/CleanupFederationRelay';
 import closePaymentDisputeAccounts from '@app/api/worker/tasks/ClosePaymentDisputeAccounts';
 import countBulkMessageDeletionTargets from '@app/api/worker/tasks/CountBulkMessageDeletionTargets';
 import crosspostMessage from '@app/api/worker/tasks/CrosspostMessage';
@@ -86,6 +87,7 @@ import sweepVoiceParticipants from '@app/api/worker/tasks/SweepVoiceParticipants
 import syncCrosspostCopies from '@app/api/worker/tasks/SyncCrosspostCopies';
 import syncCrosspostedMessage from '@app/api/worker/tasks/SyncCrosspostedMessage';
 import syncDiscoveryIndex from '@app/api/worker/tasks/SyncDiscoveryIndex';
+import syncFederationRelay from '@app/api/worker/tasks/SyncFederationRelay';
 import syncFileShaBlocklists from '@app/api/worker/tasks/SyncFileShaBlocklists';
 import syncStripeCustomerEmail from '@app/api/worker/tasks/SyncStripeCustomerEmail';
 import syncUrlBlocklists from '@app/api/worker/tasks/SyncUrlBlocklists';
@@ -131,6 +133,8 @@ export const workerTasks: Record<WorkerTaskName, WorkerTaskHandler> = {
 	deleteUserMessagesInGuildByTime,
 	deliverFederationOutbox,
 	reconcileFederationInbox,
+	cleanupFederationRelay,
+	syncFederationRelay,
 	drainActivitySpool,
 	endGuildVisitsForCode: endGuildVisitsForCodeTask,
 	endUnassignedGuildVisits: endUnassignedGuildVisitsTask,

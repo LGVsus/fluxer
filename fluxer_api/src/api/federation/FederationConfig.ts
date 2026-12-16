@@ -7,7 +7,12 @@ import {isValidFederationOrigin} from '@app/api/federation/FederationEvent';
 import {readEnvValue} from '@fluxer/config/src/config_loader/EnvironmentOverrides';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
-const DEFAULT_MAX_ATTEMPTS = 10;
+const DEFAULT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const MIN_RETENTION_MS = 60_000;
+const MAX_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
+const DEFAULT_RELAY_SYNC_TIMEOUT_MS = 3 * 24 * 60 * 60 * 1000;
+const MIN_RELAY_SYNC_TIMEOUT_MS = 60_000;
+const MAX_RELAY_SYNC_TIMEOUT_MS = 365 * 24 * 60 * 60 * 1000;
 const DEFAULT_RETRY_BASE_MS = 1_000;
 const DEFAULT_RETRY_MAX_MS = 3_600_000;
 const KEY_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
@@ -18,6 +23,11 @@ export interface FederationPeerConfig {
 	instanceId: string;
 	baseUrl: string;
 	publicKey: KeyObject;
+}
+
+export interface FederationRelayConfig {
+	baseUrl: string;
+	syncTimeoutMs: number;
 }
 
 export interface FederationConfig {
@@ -31,9 +41,10 @@ export interface FederationConfig {
 	mirrorGuilds: boolean;
 	mirrorLocalUserIds: ReadonlyArray<UserID>;
 	timeoutMs: number;
-	maxAttempts: number;
+	retentionMs: number;
 	retryBaseMs: number;
 	retryMaxMs: number;
+	relay?: FederationRelayConfig | null;
 }
 
 interface FederationPeerConfigInput {
@@ -82,6 +93,25 @@ function normalizeBaseUrl(value: string, peerInstanceId: string): string {
 		url.hash
 	) {
 		throw new Error(`Invalid federation peer base_url for ${peerInstanceId}`);
+	}
+	return url.toString().replace(/\/+$/, '');
+}
+
+function normalizeRelayBaseUrl(value: string): string {
+	let url: URL;
+	try {
+		url = new URL(value);
+	} catch {
+		throw new Error('Invalid FLUXER_FEDERATION_RELAY_URL');
+	}
+	if (
+		(url.protocol !== 'https:' && url.protocol !== 'http:') ||
+		url.username ||
+		url.password ||
+		url.search ||
+		url.hash
+	) {
+		throw new Error('Invalid FLUXER_FEDERATION_RELAY_URL');
 	}
 	return url.toString().replace(/\/+$/, '');
 }
@@ -164,6 +194,20 @@ function parseUserIds(raw: string | undefined): Array<UserID> {
 	return userIds;
 }
 
+function parseRelay(env: NodeJS.ProcessEnv): FederationRelayConfig | null {
+	const raw = readTrimmed(env, 'FLUXER_FEDERATION_RELAY_URL');
+	if (raw === undefined) return null;
+	const syncTimeoutMs = readInteger(
+		env,
+		'FLUXER_FEDERATION_RELAY_SYNC_TIMEOUT_MS',
+		DEFAULT_RELAY_SYNC_TIMEOUT_MS,
+	);
+	if (syncTimeoutMs < MIN_RELAY_SYNC_TIMEOUT_MS || syncTimeoutMs > MAX_RELAY_SYNC_TIMEOUT_MS) {
+		throw new Error('FLUXER_FEDERATION_RELAY_SYNC_TIMEOUT_MS must be between 60000 and 31536000000');
+	}
+	return {baseUrl: normalizeRelayBaseUrl(raw), syncTimeoutMs};
+}
+
 function disabledConfig(env: NodeJS.ProcessEnv): FederationConfig {
 	return {
 		enabled: false,
@@ -176,9 +220,10 @@ function disabledConfig(env: NodeJS.ProcessEnv): FederationConfig {
 		mirrorGuilds: false,
 		mirrorLocalUserIds: [],
 		timeoutMs: DEFAULT_TIMEOUT_MS,
-		maxAttempts: DEFAULT_MAX_ATTEMPTS,
+		retentionMs: DEFAULT_RETENTION_MS,
 		retryBaseMs: DEFAULT_RETRY_BASE_MS,
 		retryMaxMs: DEFAULT_RETRY_MAX_MS,
+		relay: null,
 	};
 }
 
@@ -217,9 +262,9 @@ export function loadFederationConfig(env: NodeJS.ProcessEnv = process.env): Fede
 	if (timeoutMs < 100 || timeoutMs > 60_000) {
 		throw new Error('FLUXER_FEDERATION_TIMEOUT_MS must be between 100 and 60000');
 	}
-	const maxAttempts = readInteger(env, 'FLUXER_FEDERATION_MAX_ATTEMPTS', DEFAULT_MAX_ATTEMPTS);
-	if (maxAttempts < 1 || maxAttempts > 100) {
-		throw new Error('FLUXER_FEDERATION_MAX_ATTEMPTS must be between 1 and 100');
+	const retentionMs = readInteger(env, 'FLUXER_FEDERATION_RETENTION_MS', DEFAULT_RETENTION_MS);
+	if (retentionMs < MIN_RETENTION_MS || retentionMs > MAX_RETENTION_MS) {
+		throw new Error('FLUXER_FEDERATION_RETENTION_MS must be between 60000 and 31536000000');
 	}
 	const retryBaseMs = readInteger(env, 'FLUXER_FEDERATION_RETRY_BASE_MS', DEFAULT_RETRY_BASE_MS);
 	if (retryBaseMs < 100) {
@@ -229,6 +274,7 @@ export function loadFederationConfig(env: NodeJS.ProcessEnv = process.env): Fede
 	if (retryMaxMs < retryBaseMs) {
 		throw new Error('FLUXER_FEDERATION_RETRY_MAX_MS must be at least FLUXER_FEDERATION_RETRY_BASE_MS');
 	}
+	const relay = parseRelay(env);
 	return {
 		enabled: true,
 		instanceId,
@@ -240,9 +286,10 @@ export function loadFederationConfig(env: NodeJS.ProcessEnv = process.env): Fede
 		mirrorGuilds,
 		mirrorLocalUserIds,
 		timeoutMs,
-		maxAttempts,
+		retentionMs,
 		retryBaseMs,
 		retryMaxMs,
+		relay,
 	};
 }
 

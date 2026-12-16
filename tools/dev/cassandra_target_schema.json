@@ -10574,6 +10574,103 @@
 			],
 			"primary_key": "((origin, entity_type), remote_id)",
 			"options": "CLUSTERING ORDER BY (remote_id ASC)"
+		},
+		{
+			"name": "relay_events",
+			"columns": [
+				{
+					"name": "origin",
+					"type": "text"
+				},
+				{
+					"name": "seq",
+					"type": "bigint"
+				},
+				{
+					"name": "event_id",
+					"type": "text"
+				},
+				{
+					"name": "type",
+					"type": "text"
+				},
+				{
+					"name": "payload",
+					"type": "text"
+				},
+				{
+					"name": "payload_hash",
+					"type": "text"
+				},
+				{
+					"name": "prev_hash",
+					"type": "text"
+				},
+				{
+					"name": "signature",
+					"type": "text"
+				},
+				{
+					"name": "key_id",
+					"type": "text"
+				},
+				{
+					"name": "occurred_at",
+					"type": "text"
+				},
+				{
+					"name": "received_at",
+					"type": "timestamp"
+				}
+			],
+			"primary_key": "((origin), seq)",
+			"options": "CLUSTERING ORDER BY (seq ASC)"
+		},
+		{
+			"name": "relay_instances",
+			"columns": [
+				{
+					"name": "instance_id",
+					"type": "text"
+				},
+				{
+					"name": "state",
+					"type": "text"
+				},
+				{
+					"name": "last_sync_at",
+					"type": "timestamp"
+				},
+				{
+					"name": "updated_at",
+					"type": "timestamp"
+				}
+			],
+			"primary_key": "(instance_id)",
+			"options": ""
+		},
+		{
+			"name": "relay_acks",
+			"columns": [
+				{
+					"name": "origin",
+					"type": "text"
+				},
+				{
+					"name": "instance_id",
+					"type": "text"
+				},
+				{
+					"name": "last_acked_seq",
+					"type": "bigint"
+				},
+				{
+					"name": "updated_at",
+					"type": "timestamp"
+				}
+			],
+			"primary_key": "((origin), instance_id)",
+			"options": "CLUSTERING ORDER BY (instance_id ASC)"
 		}
 	],
 	"indexes": []

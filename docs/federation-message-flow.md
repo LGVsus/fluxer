@@ -95,7 +95,9 @@ sequenceDiagram
   OA->>OA: acked
 ```
 
-La instancia origen conserva el evento hasta ACK o expiración explícita.
+La instancia origen conserva el evento hasta ACK o hasta que expire la ventana de
+retención. No se descarta por alcanzar un número de intentos; el backoff tiene un
+techo para no saturar al par cuando vuelve.
 
 ---
 
@@ -120,7 +122,9 @@ sequenceDiagram
 ```
 
 El inbox no se vacía por no haber usuarios conectados. La retención es una
-política explícita (30 días por defecto), no "hasta que se entregue a los activos".
+política explícita (30 días por defecto) y no "hasta que se entregue a los activos".
+El emisor mantiene el evento en su outbox durante esa misma ventana, así que un
+receptor apagado puede recibir el historial pendiente al volver.
 
 ---
 
@@ -294,3 +298,34 @@ Postgres, Valkey, NATS y gateway, sigue
 - Worker `reconcileFederationInbox` cada 30s reaplica eventos que quedaron en `received`.
 - Métricas: `fluxer_api_federation_incoming_total`, `fluxer_api_federation_applied_total` y `fluxer_api_federation_outbox_total`.
 - Límites: 1 MiB por petición y 4000 caracteres de contenido federado.
+
+---
+
+## 10. Relay ciego central
+
+Cuando `FLUXER_FEDERATION_RELAY_URL` está configurado:
+
+1. El outbox añade `fluxer-relay` como destino además de los pares directos.
+2. `HttpRelayTransport` firma el evento y lo envía en paralelo a
+   `POST /relay/v1/events`; un fallo del relay no bloquea la entrega a pares.
+3. El relay valida firma y `origin`, deduplica por `(origin, seq)` y persiste el
+   evento sin interpretar el payload. No hay cifrado extremo a extremo.
+4. Cada instancia sincronizada ejecuta `syncFederationRelay` cada 30 s: hace pull
+   paginado desde sus cursores, aplica los eventos con `FederationIncomingService`,
+   acepta `replayed_seq` como ya procesado y confirma cada página con ACK.
+5. Si el relay responde `409` (cursor obsoleto) y la instancia sigue dentro del
+   timeout de sincronización, se reenvía `POST /relay/v1/resync` con los cursores
+   locales y se continúa con el pull. Si el timeout de 3 días ya venció, el servicio
+   registra que la instancia requiere recuperación por pares y no auto-resincroniza.
+6. `cleanupFederationRelay` cada 5 min borra eventos confirmados por todas las
+   instancias sincronizadas distintas del origen o vencidos por retención. Las
+   instancias desincronizadas no cuentan para el ACK ni pueden hacer pull/ACK.
+7. Los eventos publicados por una instancia desincronizada se aceptan bajo cuota
+   (1000 eventos / 16 MiB pendientes) y quedan disponibles para el pull de las
+   sincronizadas; el pull de 30 s sustituye a un push activo desde el relay.
+
+Los cursores se guardan en KV como
+`federation:relay:last_seq:${instanceId}:${origin}` y
+`federation:relay:last_sync:${instanceId}`. El relay no implementa todavía backfill
+automático entre pares: recuperar el historial de una instancia que superó el
+timeout queda fuera de este MVP.

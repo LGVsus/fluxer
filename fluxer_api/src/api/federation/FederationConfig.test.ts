@@ -73,7 +73,7 @@ describe('loadFederationConfig', () => {
 		expect(config.peers.every((peer) => peer.publicKey.type === 'public')).toBe(true);
 		expect([...config.guildIds]).toEqual(['100', '200']);
 		expect(config.timeoutMs).toBe(10_000);
-		expect(config.maxAttempts).toBe(10);
+		expect(config.retentionMs).toBe(30 * 24 * 60 * 60 * 1000);
 		expect(config.retryBaseMs).toBe(1_000);
 		expect(config.retryMaxMs).toBe(3_600_000);
 	});
@@ -120,6 +120,27 @@ describe('loadFederationConfig', () => {
 		expect(() => loadFederationConfig(env)).toThrow('FLUXER_FEDERATION_PRIVATE_KEY');
 	});
 
+	it('parses an optional relay client config', () => {
+		const env = validEnv();
+		env.FLUXER_FEDERATION_RELAY_URL = 'https://relay.example.org/';
+		env.FLUXER_FEDERATION_RELAY_SYNC_TIMEOUT_MS = '60000';
+
+		const config = loadFederationConfig(env);
+
+		expect(config.relay).toEqual({baseUrl: 'https://relay.example.org', syncTimeoutMs: 60_000});
+	});
+
+	it('rejects invalid relay URLs and sync timeouts', () => {
+		const invalidUrl = validEnv();
+		invalidUrl.FLUXER_FEDERATION_RELAY_URL = 'ftp://relay.example.org';
+		expect(() => loadFederationConfig(invalidUrl)).toThrow('FLUXER_FEDERATION_RELAY_URL');
+
+		const invalidTimeout = validEnv();
+		invalidTimeout.FLUXER_FEDERATION_RELAY_URL = 'https://relay.example.org';
+		invalidTimeout.FLUXER_FEDERATION_RELAY_SYNC_TIMEOUT_MS = '1';
+		expect(() => loadFederationConfig(invalidTimeout)).toThrow('FLUXER_FEDERATION_RELAY_SYNC_TIMEOUT_MS');
+	});
+
 	it('rejects invalid peers', () => {
 		const env = validEnv();
 		env.FLUXER_FEDERATION_PEERS = JSON.stringify([
@@ -156,6 +177,20 @@ describe('loadFederationConfig', () => {
 		env.FLUXER_FEDERATION_GUILD_IDS = '100,abc';
 
 		expect(() => loadFederationConfig(env)).toThrow('invalid guild id');
+	});
+
+	it('reads a custom retention window', () => {
+		const env = validEnv();
+		env.FLUXER_FEDERATION_RETENTION_MS = '86400000';
+
+		expect(loadFederationConfig(env).retentionMs).toBe(86_400_000);
+	});
+
+	it('rejects a retention window outside the allowed range', () => {
+		const env = validEnv();
+		env.FLUXER_FEDERATION_RETENTION_MS = '1000';
+
+		expect(() => loadFederationConfig(env)).toThrow('FLUXER_FEDERATION_RETENTION_MS');
 	});
 
 	it('rejects a retry ceiling below the base delay', () => {

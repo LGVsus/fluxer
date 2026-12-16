@@ -187,13 +187,18 @@ FLUXER_FEDERATION_TEST_CHANNEL_ID=<canal local de prueba>
 FLUXER_FEDERATION_MIRROR_GUILDS=false
 FLUXER_FEDERATION_MIRROR_LOCAL_USER_IDS=<ids locales separados por coma>
 FLUXER_FEDERATION_TIMEOUT_MS=10000
-FLUXER_FEDERATION_MAX_ATTEMPTS=10
+FLUXER_FEDERATION_RETENTION_MS=2592000000
 FLUXER_FEDERATION_RETRY_BASE_MS=1000
 FLUXER_FEDERATION_RETRY_MAX_MS=3600000
 ```
 
 Cada entrada de `FLUXER_FEDERATION_PEERS` incluye `instance_id`, `base_url` y
 `public_key` (Ed25519 en base64url).
+
+`FLUXER_FEDERATION_RETENTION_MS` define cuánto tiempo se conserva un evento en el
+outbox mientras el par no responde. El backoff sigue creciendo hasta
+`FLUXER_FEDERATION_RETRY_MAX_MS`, pero no hay un número máximo de intentos: el
+evento se elimina solo tras el ACK o al expirar la retención.
 
 Nunca hardcodear claves. En desarrollo, claves de prueba fuera de git.
 
@@ -314,7 +319,9 @@ un no-op idempotente para no rechazar eventos legítimos de otros nodos.
 - Outbox: `pending` → `sending` → `acked` | `failed` (reintento) | `expired`.
 - Inbox: `received` → `applied` | `rejected` (con motivo auditable).
 
-Reintentos con backoff exponencial y jitter. Límite por par para evitar abuso.
+Reintentos con backoff exponencial y jitter. El evento no se descarta por número
+de intentos: permanece en el outbox hasta el ACK o hasta que expire la ventana de
+retención configurada (`FLUXER_FEDERATION_RETENTION_MS`, 30 días por defecto).
 
 ---
 
@@ -410,7 +417,8 @@ La primera versión está lista cuando se demuestra, entre dos instancias A y B:
 - [ ] Un mensaje creado en A llega a B y B lo persiste.
 - [ ] B valida que el evento viene de un par reconocido y con firma correcta.
 - [ ] B responde ACK y A marca el evento como entregado.
-- [ ] Si B está apagada, el evento queda `pending` y se reintenta al volver.
+- [ ] Si B está apagada, el evento queda `pending` y se reintenta hasta el ACK o
+  hasta agotar la ventana de retención.
 - [ ] Reenviar el mismo evento no crea duplicados.
 - [ ] Una firma inválida se rechaza y no se aplica.
 - [ ] Un evento con `event_id` repetido pero contenido distinto se rechaza.
@@ -438,6 +446,8 @@ evento grande, reloj desviado, clave revocada, tombstone.
    `FederationTransport.ts`, `FederationOutboxService.ts`, `DeliverFederationOutbox.ts` y sus tests.
    Integra outbox durable en Cassandra (`federation_outbox`), enganche en `MessageSendService`,
    worker de drenado por cron (lane `batch`, cada 5s), transporte HTTP POST y reintentos con backoff.
+   El outbox conserva cada evento hasta el ACK o hasta la retención configurable, de modo que un
+   par caído puede recibir los eventos pendientes cuando vuelve.
 4. **Etapa 3 — inbox de entrada.** Hecha en `FederationInboxRepository.ts`,
    `FederationIncomingService.ts`, `FederationInboxApplicationService.ts` y `FederationController.ts`.
    Incluye ruta `POST /federation/v1/events`, verificación Ed25519 con clave fijada por par,
@@ -509,7 +519,9 @@ No avanzar de etapa sin que la anterior tenga pruebas que fallen si se rompe.
   federada.
 - **Renderizado en clientes:** añadir `origin` a las respuestas y mostrar
   procedencia; evaluar impacto en `@fluxer/schema` y apps.
-- **Retención:** 30 días es una propuesta; debe ser política explícita del operador.
+- **Retención:** implementada como ventana configurable (`FLUXER_FEDERATION_RETENTION_MS`,
+  30 días por defecto). Debe ser política explícita del operador; al expirar, el
+  evento sale del outbox y no se reenvía automáticamente.
 - **Confianza:** allowlist cerrada en v1; federación abierta requiere reputación,
   moderación y antiabuso.
 - **Licencia y marca:** el proyecto es AGPL-3.0-or-later y el nombre/logotipos
@@ -563,3 +575,60 @@ Esto **no** sustituye una prueba con dos instancias completas (Postgres, Valkey,
 NATS, gateway y frontend). Para ejecutarla en un host con Docker, con dos stacks
 aislados y una red compartida, sigue
 [`federation-two-instance-host.md`](./federation-two-instance-host.md).
+
+---
+
+## 13. Relay ciego y almacenamiento compartido
+
+El relay es un almacén HTTP intermedio opcional para el MVP. Cada instancia sigue
+enviando una copia directa a sus pares y, en paralelo, otra copia firmada al relay
+(`POST /relay/v1/events`). El relay no es autoridad de cuentas ni de moderación.
+
+- "Ciego" significa que no interpreta el payload ni aplica reglas de guild. **No
+  es cifrado extremo a extremo**: el operador del relay puede leer el contenido.
+- El relay verifica forma, firma Ed25519, `origin` permitido y conflicto por
+  `(origin, seq)`, pero no modifica el sobre firmado.
+- `relay_events` guarda eventos por `(origin, seq)`; `relay_instances` guarda el
+  estado de sincronización de cada instancia; `relay_acks` guarda el último `seq`
+  confirmado por `(origin, instance_id)`.
+- Una instancia está `synced` si hizo pull/resync dentro de los últimos 3 días
+  (`FLUXER_RELAY_SYNC_TIMEOUT_MS=259200000`). Pasado ese plazo queda `desynced`.
+- Una instancia `desynced` no puede hacer pull ni ACK hasta resincronizarse. Puede
+  publicar; sus eventos se aceptan hasta agotar
+  `FLUXER_RELAY_PENDING_EVENT_QUOTA` (1000 eventos) o
+  `FLUXER_RELAY_PENDING_BYTES_QUOTA` (16 MiB). El relay los hace disponibles de
+  inmediato a las instancias `synced`, que los recogen en su pull periódico de 30 s.
+- La limpieza borra un evento cuando todas las instancias `synced` distintas del
+  `origin` lo confirmaron con ACK, o cuando se cumple
+  `FLUXER_RELAY_RETENTION_MS` (30 días por defecto). Las `desynced` no bloquean la
+  limpieza; deben recuperar el hueco desde otros pares.
+- La limpieza por ACK es por instancia, no por usuario. Un relay ciego no puede
+  saber qué usuarios tienen datos; la sincronización periódica es de la instancia.
+- `POST /relay/v1/resync` recibe cursores por origen después de que la instancia
+  haya recuperado el historial de otros pares, la marca `synced` y actualiza sus
+  ACK. No hay todavía un endpoint de backfill entre pares en este MVP; una instancia
+  que supera el timeout no se auto-resincroniza con cursores viejos.
+- Los endpoints `/relay/v1/pull`, `/ack` y `/resync` exigen firma de solicitud por
+  instancia (`x-fluxer-instance-id`, `x-fluxer-timestamp`, `x-fluxer-signature`).
+
+Variables del cliente en cada instancia:
+
+```
+FLUXER_FEDERATION_RELAY_URL=https://relay.example.org
+FLUXER_FEDERATION_RELAY_SYNC_TIMEOUT_MS=259200000
+```
+
+Variables del relay:
+
+```
+FLUXER_RELAY_ENABLED=true
+FLUXER_RELAY_INSTANCES=[{"instance_id":"chat-a.example.org","public_key":"<base64url>"},...]
+FLUXER_RELAY_SYNC_TIMEOUT_MS=259200000
+FLUXER_RELAY_RETENTION_MS=2592000000
+FLUXER_RELAY_PENDING_EVENT_QUOTA=1000
+FLUXER_RELAY_PENDING_BYTES_QUOTA=16777216
+FLUXER_RELAY_PULL_LIMIT=200
+FLUXER_RELAY_REQUEST_SKEW_MS=300000
+FLUXER_RELAY_MAX_EVENT_BYTES=1048576
+FLUXER_RELAY_CLEANUP_BATCH_SIZE=500
+```

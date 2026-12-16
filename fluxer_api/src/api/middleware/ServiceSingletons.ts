@@ -29,6 +29,13 @@ import {FederationOutboxRepository} from '@app/api/federation/FederationOutboxRe
 import {FederationOutboxService} from '@app/api/federation/FederationOutboxService';
 import {FederationRemoteRepository} from '@app/api/federation/FederationRemoteRepository';
 import {HttpFederationTransport} from '@app/api/federation/FederationTransport';
+import {getRelayConfig} from '@app/api/federation/relay/RelayConfig';
+import {RelayRepository} from '@app/api/federation/relay/RelayRepository';
+import {RelayService} from '@app/api/federation/relay/RelayService';
+import {RelaySyncCursor} from '@app/api/federation/relay/RelaySyncCursor';
+import {RelaySyncService} from '@app/api/federation/relay/RelaySyncService';
+import {HttpRelaySyncTransport} from '@app/api/federation/relay/RelaySyncTransport';
+import {HttpRelayTransport} from '@app/api/federation/relay/RelayTransport';
 import {GatewayRequestService} from '@app/api/gateway/GatewayRequestService';
 import {createNatsGifProvider} from '@app/api/gif/NatsGifProvider';
 import {GuildAuditLogService} from '@app/api/guild/GuildAuditLogService';
@@ -136,6 +143,9 @@ export const getFederationOutboxService = singleton(() => {
 		repository: new FederationOutboxRepository(),
 		kv: getKVClient(),
 		transport: new HttpFederationTransport({timeoutMs: config.timeoutMs, keyId: config.keyId}),
+		relayTransport: config.relay
+			? new HttpRelayTransport({baseUrl: config.relay.baseUrl, timeoutMs: config.timeoutMs, keyId: config.keyId})
+			: undefined,
 		logger: Logger,
 		listGuildRoles: async (guildId) => {
 			const roles = await getGuildRepository().listRoles(createGuildID(BigInt(guildId)));
@@ -190,6 +200,33 @@ export const getFederationIncomingService = singleton(() => {
 		(event) => getFederationInboxApplicationService().apply(event),
 		new FederationInboxCursor(getKVClient()),
 	);
+});
+export const getRelayService = singleton(
+	() =>
+		new RelayService({
+			config: getRelayConfig(),
+			repository: new RelayRepository(),
+			logger: Logger,
+		}),
+);
+export const getRelaySyncService = singleton(() => {
+	const config = getFederationConfig();
+	if (!config.relay || config.privateKey === null) {
+		throw new Error('Federation relay client is not configured');
+	}
+	return new RelaySyncService({
+		config,
+		cursor: new RelaySyncCursor(getKVClient(), config.instanceId),
+		transport: new HttpRelaySyncTransport({
+			baseUrl: config.relay.baseUrl,
+			timeoutMs: config.timeoutMs,
+			instanceId: config.instanceId,
+			keyId: config.keyId,
+			privateKey: config.privateKey,
+		}),
+		incoming: getFederationIncomingService(),
+		logger: Logger,
+	});
 });
 export const getGuildRepository = singleton(() => new GuildRepository());
 export const getChannelRepository = singleton(() => new ChannelRepository());

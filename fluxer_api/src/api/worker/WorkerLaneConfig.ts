@@ -89,6 +89,8 @@ const LANE_CONFIG = {
 			'expireStaleJobs',
 			'deliverFederationOutbox',
 			'reconcileFederationInbox',
+			'cleanupFederationRelay',
+			'syncFederationRelay',
 			'indexChannelMessages',
 			'indexGuildMembers',
 			'processAssetDeletionQueue',

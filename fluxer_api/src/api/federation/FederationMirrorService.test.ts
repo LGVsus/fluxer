@@ -162,7 +162,7 @@ function buildConfig(): FederationConfig {
 		mirrorGuilds: true,
 		mirrorLocalUserIds: [EXTRA_USER_ID],
 		timeoutMs: 1_000,
-		maxAttempts: 3,
+		retentionMs: 30 * 24 * 60 * 60 * 1000,
 		retryBaseMs: 1_000,
 		retryMaxMs: 10_000,
 	};

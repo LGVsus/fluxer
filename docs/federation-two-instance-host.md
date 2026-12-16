@@ -184,6 +184,23 @@ En modo espejo `FLUXER_FEDERATION_TEST_CHANNEL_ID` se ignora. El guild y canal
 remotos se crean con IDs locales estables y el usuario configurado se une al
 guild. Puede hacer falta refrescar la UI o reconectar el gateway.
 
+### Relay ciego opcional
+
+Para probar el almacenamiento intermedio, levanta un servicio con
+`FLUXER_RELAY_ENABLED=true` y `FLUXER_RELAY_INSTANCES` con las claves públicas de
+A y B, y añade en ambos `.env.local`:
+
+- `FLUXER_FEDERATION_RELAY_URL=<base_url_del_relay>`
+- `FLUXER_FEDERATION_RELAY_SYNC_TIMEOUT_MS=259200000`
+
+Cada evento se sigue enviando en paralelo a los pares directos y al relay
+(`POST /relay/v1/events`). El relay no interpreta el payload ni cifra el
+contenido extremo a extremo. Las instancias sincronizadas hacen pull/ACK cada
+30 s; una instancia desincronizada puede publicar bajo cuota, pero no hacer pull
+ni ACK hasta resincronizarse. La limpieza por ACK solo cuenta instancias
+sincronizadas distintas del origen, y también se aplica la retención de 30 días.
+El backfill automático entre pares no está implementado en este MVP.
+
 ## 7. Casos que hay que probar
 
 Con `FLUXER_FEDERATION_MIRROR_GUILDS=false` y `TEST_CHANNEL_ID` configurado:
@@ -208,7 +225,10 @@ Reintento con el receptor caído:
 
 Envía un mensaje desde A. El evento debe quedar pendiente en el outbox. Vuelve a
 arrancar B y ejecuta `pnpm dev`; el worker debe entregarlo en el siguiente
-drenado (cada 5 s).
+drenado (cada 5 s). El outbox no descarta por número de intentos: conserva el
+evento hasta el ACK o hasta `FLUXER_FEDERATION_RETENTION_MS` (30 días por defecto).
+Para una prueba corta, puedes bajar la retención en ambos `.env.local` y
+comprobar que la fila expira.
 
 ```sh
 "$FED_CFG/fed-b" up -d workspace

@@ -155,6 +155,14 @@ import {
 	type FederationRemoteEntityRow,
 } from '@app/api/database/types/FederationTypes';
 import {
+	RELAY_ACK_COLUMNS,
+	RELAY_EVENT_COLUMNS,
+	RELAY_INSTANCE_COLUMNS,
+	type RelayAckRow,
+	type RelayEventRow,
+	type RelayInstanceRow,
+} from '@app/api/database/types/RelayTypes';
+import {
 	GUILD_DISCOVERY_BY_STATUS_COLUMNS,
 	GUILD_DISCOVERY_COLUMNS,
 	type GuildDiscoveryByStatusRow,
@@ -1429,6 +1437,23 @@ export const FederationRemoteEntities = defineTable<FederationRemoteEntityRow, '
 	columns: FEDERATION_REMOTE_ENTITY_COLUMNS,
 	primaryKey: ['origin', 'entity_type', 'remote_id'],
 	partitionKey: ['origin', 'entity_type'],
+});
+export const RelayEvents = defineTable<RelayEventRow, 'origin' | 'seq'>({
+	name: 'relay_events',
+	columns: RELAY_EVENT_COLUMNS,
+	primaryKey: ['origin', 'seq'],
+	partitionKey: ['origin'],
+});
+export const RelayInstances = defineTable<RelayInstanceRow, 'instance_id'>({
+	name: 'relay_instances',
+	columns: RELAY_INSTANCE_COLUMNS,
+	primaryKey: ['instance_id'],
+});
+export const RelayAcks = defineTable<RelayAckRow, 'origin' | 'instance_id'>({
+	name: 'relay_acks',
+	columns: RELAY_ACK_COLUMNS,
+	primaryKey: ['origin', 'instance_id'],
+	partitionKey: ['origin'],
 });
 export const AttachmentUploadTracesByKey = defineTable<AttachmentUploadTraceByKeyRow, 'upload_key'>({
 	name: 'attachment_upload_traces_by_key',

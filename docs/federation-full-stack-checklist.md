@@ -6,14 +6,15 @@ Este checklist cubre la prueba con dos stacks completos (`fluxer-fed-a` y
 
 ## Estado
 
-- [x] Suite de federación sin Docker (`97/97` tests).
+- [x] Suite de federación sin Docker (`125/125` tests, `13` archivos).
 - [x] Job de federación en CI sobre `ubuntu-24.04`.
 - [ ] Prueba full-stack con dos stacks, Postgres, gateway, workers y UI.
 - [ ] Repetición de la prueba sobre el commit exacto que se va a publicar.
 
 La suite sin Docker cubre criptografía, envelope, outbox, inbox, aplicación,
-espejos y transporte HTTP entre dos nodos. No cubre la integración real con
-Postgres, gateway, workers ni la UI.
+espejos, transporte HTTP entre dos nodos, configuración/autenticación del relay,
+servicio del relay, sincronización con cursores y copia paralela al relay. No cubre
+la integración real con Postgres, gateway, workers, controladores HTTP ni la UI.
 
 ## Antes de empezar
 
@@ -73,10 +74,30 @@ Activar `FLUXER_FEDERATION_MIRROR_GUILDS=true` y
 - [ ] B→A: repetir el lifecycle de guild/canal si A tiene el espejo de B.
 - [ ] Los eventos de un guild no federado no se emiten ni se aplican.
 
+## Relay ciego central (opcional)
+
+Activar `FLUXER_RELAY_ENABLED=true` en un servicio con
+`FLUXER_RELAY_INSTANCES` que incluya las claves públicas de A y B, y apuntar
+`FLUXER_FEDERATION_RELAY_URL` de ambas instancias al relay. El relay no cifra el
+contenido extremo a extremo.
+
+- [ ] A y B publican también en `/relay/v1/events`; el outbox de cada mensaje incluye `fluxer-relay`.
+- [ ] `syncFederationRelay` hace pull, aplica eventos y confirma ACK por página.
+- [ ] `relay_events` no conserva eventos ya confirmados por todas las instancias sincronizadas.
+- [ ] Una instancia sin pull dentro del timeout de 3 días queda `desynced` y no puede hacer pull/ACK.
+- [ ] Con la instancia `desynced`, publicar respeta las cuotas de 1000 eventos / 16 MiB pendientes.
+- [ ] Los eventos de la `desynced` llegan a las sincronizadas mediante su pull de 30 s.
+- [ ] Tras recuperar historial de pares y ejecutar resync, la instancia vuelve a `synced`.
+- [ ] El borrado por retención de 30 días funciona aunque no haya ACK de todas las instancias.
+- [ ] Confirmar que un backfill entre pares no está automatizado en este MVP.
+
 ## Reintentos y fallos
 
 - [ ] Detener B, enviar un mensaje desde A y comprobar que queda en outbox.
 - [ ] Arrancar B de nuevo y confirmar que el worker drena el evento.
+- [ ] Con `FLUXER_FEDERATION_RETENTION_MS` bajo, confirmar que un evento sin ACK
+  expira y sale del outbox solo al cumplirse la ventana, no por número de intentos.
+- [ ] Confirmar que el outbox no descarta un evento tras superar diez intentos.
 - [ ] Un evento duplicado devuelve `202` sin aplicarse dos veces.
 - [ ] Un payload manipulado se rechaza sin escribir en inbox.
 - [ ] Un origen no permitido se rechaza con `403`.

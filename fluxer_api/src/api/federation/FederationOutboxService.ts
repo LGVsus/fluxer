@@ -2,7 +2,7 @@
 
 import {randomUUID} from 'node:crypto';
 import type {FederationOutboxRow} from '@app/api/database/types/FederationTypes';
-import type {FederationConfig, FederationPeerConfig} from '@app/api/federation/FederationConfig';
+import type {FederationConfig} from '@app/api/federation/FederationConfig';
 import {signFederationBytes} from '@app/api/federation/FederationCrypto';
 import {
 	createFederationEvent,
@@ -12,7 +12,8 @@ import {
 import {federationOutboxTotal} from '@app/api/federation/FederationMetrics';
 import type {IFederationOutboxRepository} from '@app/api/federation/FederationOutboxRepository';
 import {stripControlCharacters} from '@app/api/federation/FederationStrings';
-import type {IFederationTransport} from '@app/api/federation/FederationTransport';
+import type {FederationDeliveryTarget, IFederationTransport} from '@app/api/federation/FederationTransport';
+import {FEDERATION_RELAY_TARGET_ID} from '@app/api/federation/relay/RelayTransport';
 import type {Channel} from '@app/api/models/Channel';
 import type {Message} from '@app/api/models/Message';
 import type {User} from '@app/api/models/User';
@@ -49,6 +50,7 @@ export interface FederationOutboxServiceDeps {
 	repository: IFederationOutboxRepository;
 	kv: FederationOutboxKV;
 	transport: IFederationTransport;
+	relayTransport?: IFederationTransport;
 	logger: FederationOutboxLogger;
 	now?: () => Date;
 	random?: () => number;
@@ -256,6 +258,30 @@ export class FederationOutboxService {
 		}
 	}
 
+	private targetIds(): Array<string> {
+		const targets = this.deps.config.peers.map((peer) => peer.instanceId);
+		if (this.deps.config.relay && this.deps.relayTransport) {
+			targets.push(FEDERATION_RELAY_TARGET_ID);
+		}
+		return targets;
+	}
+
+	private resolveTarget(
+		targetInstanceId: string,
+	): {target: FederationDeliveryTarget; transport: IFederationTransport} | null {
+		if (targetInstanceId === FEDERATION_RELAY_TARGET_ID) {
+			const relay = this.deps.config.relay;
+			if (!relay || !this.deps.relayTransport) return null;
+			return {
+				target: {instanceId: FEDERATION_RELAY_TARGET_ID, baseUrl: relay.baseUrl},
+				transport: this.deps.relayTransport,
+			};
+		}
+		const peer = this.deps.config.peers.find((entry) => entry.instanceId === targetInstanceId);
+		if (!peer) return null;
+		return {target: peer, transport: this.deps.transport};
+	}
+
 	async enqueueMessageCreated(params: EnqueueFederationMessageParams): Promise<void> {
 		const {config} = this.deps;
 		if (!config.enabled) return;
@@ -307,10 +333,11 @@ export class FederationOutboxService {
 			const eventId = `${message.id.toString()}_create`;
 			const createdAt = this.now();
 			const serializedPayload = JSON.stringify(payload);
+			const targetIds = this.targetIds();
 			const results = await Promise.allSettled(
-				config.peers.map((peer) =>
+				targetIds.map((targetInstanceId) =>
 					this.deps.repository.insertIfAbsent({
-						target_instance_id: peer.instanceId,
+						target_instance_id: targetInstanceId,
 						event_id: eventId,
 						origin: config.instanceId,
 						seq: BigInt(seq),
@@ -327,7 +354,7 @@ export class FederationOutboxService {
 			for (const [index, result] of results.entries()) {
 				if (result.status === 'rejected') {
 					this.deps.logger.warn(
-						{peer: config.peers[index]?.instanceId, eventId, error: result.reason},
+						{peer: targetIds[index], eventId, error: result.reason},
 						'Failed to enqueue federation outbox row',
 					);
 				}
@@ -483,10 +510,11 @@ export class FederationOutboxService {
 		const {config} = this.deps;
 		const createdAt = this.now();
 		const serializedPayload = JSON.stringify(params.payload);
+		const targetIds = this.targetIds();
 		const results = await Promise.allSettled(
-			config.peers.map((peer) =>
+			targetIds.map((targetInstanceId) =>
 				this.deps.repository.insertIfAbsent({
-					target_instance_id: peer.instanceId,
+					target_instance_id: targetInstanceId,
 					event_id: params.eventId,
 					origin: config.instanceId,
 					seq: BigInt(params.seq),
@@ -503,7 +531,7 @@ export class FederationOutboxService {
 		for (const [index, result] of results.entries()) {
 			if (result.status === 'rejected') {
 				this.deps.logger.warn(
-					{peer: config.peers[index]?.instanceId, eventId: params.eventId, error: result.reason},
+					{peer: targetIds[index], eventId: params.eventId, error: result.reason},
 					'Failed to enqueue federation outbox row',
 				);
 			}
@@ -529,11 +557,12 @@ export class FederationOutboxService {
 
 	async drainAllPeers(): Promise<void> {
 		if (!this.deps.config.enabled) return;
-		const results = await Promise.allSettled(this.deps.config.peers.map((peer) => this.drainPeer(peer.instanceId)));
+		const targetIds = this.targetIds();
+		const results = await Promise.allSettled(targetIds.map((targetInstanceId) => this.drainPeer(targetInstanceId)));
 		for (const [index, result] of results.entries()) {
 			if (result.status === 'rejected') {
 				this.deps.logger.warn(
-					{peer: this.deps.config.peers[index]?.instanceId, error: result.reason},
+					{peer: targetIds[index], error: result.reason},
 					'Failed to drain federation outbox peer',
 				);
 			}
@@ -543,15 +572,15 @@ export class FederationOutboxService {
 	async drainPeer(peerInstanceId: string): Promise<void> {
 		const {config} = this.deps;
 		if (!config.enabled || config.privateKey === null) return;
-		const peer = config.peers.find((entry) => entry.instanceId === peerInstanceId);
-		if (!peer) return;
+		const resolved = this.resolveTarget(peerInstanceId);
+		if (!resolved) return;
 		const lockKey = `federation:outbox:lock:${peerInstanceId}`;
 		const token = this.lockToken();
 		if (!(await this.deps.kv.acquireLock(lockKey, token, OUTBOX_LOCK_TTL_SECONDS))) {
 			return;
 		}
 		try {
-			await this.drainPeerLocked(peer);
+			await this.drainTargetLocked(resolved.target, resolved.transport);
 		} finally {
 			await this.deps.kv.releaseLock(lockKey, token).catch((error: unknown) => {
 				this.deps.logger.warn({peer: peerInstanceId, error}, 'Failed to release federation outbox lock');
@@ -559,14 +588,23 @@ export class FederationOutboxService {
 		}
 	}
 
-	private async drainPeerLocked(peer: FederationPeerConfig): Promise<void> {
+	private async drainTargetLocked(target: FederationDeliveryTarget, transport: IFederationTransport): Promise<void> {
 		const {config} = this.deps;
 		const privateKey = config.privateKey;
 		if (privateKey === null) return;
-		const rows = await this.deps.repository.listPendingForPeer(peer.instanceId, OUTBOX_BATCH_SIZE);
+		const rows = await this.deps.repository.listPendingForPeer(target.instanceId, OUTBOX_BATCH_SIZE);
 		rows.sort(compareSeq);
 		for (const row of rows) {
 			const now = this.now();
+			if (this.isExpired(row, now)) {
+				this.deps.logger.warn(
+					{peer: target.instanceId, eventId: row.event_id, createdAt: row.created_at},
+					'Dropping federation event after retention window',
+				);
+				await this.deps.repository.delete(target.instanceId, row.event_id);
+				federationOutboxTotal.inc('result="expired"');
+				continue;
+			}
 			if (row.next_attempt_at.getTime() > now.getTime()) {
 				return;
 			}
@@ -588,61 +626,65 @@ export class FederationOutboxService {
 				});
 			} catch (error) {
 				this.deps.logger.warn(
-					{peer: peer.instanceId, eventId: row.event_id, error},
+					{peer: target.instanceId, eventId: row.event_id, error},
 					'Dropping invalid federation outbox row',
 				);
-				await this.deps.repository.delete(peer.instanceId, row.event_id);
+				await this.deps.repository.delete(target.instanceId, row.event_id);
 				federationOutboxTotal.inc('result="invalid_dropped"');
 				continue;
 			}
 			let status: number;
 			try {
-				status = (await this.deps.transport.send(peer, event)).status;
+				status = (await transport.send(target, event)).status;
 			} catch (error) {
-				await this.recordRetry(peer, row, error);
+				await this.recordRetry(target, row, error);
 				return;
 			}
 			if (isSuccessStatus(status)) {
-				await this.deps.repository.delete(peer.instanceId, row.event_id);
+				await this.deps.repository.delete(target.instanceId, row.event_id);
 				federationOutboxTotal.inc('result="delivered"');
 				continue;
 			}
 			if (isRetryableStatus(status)) {
-				await this.recordRetry(peer, row, new Error(`Federation peer returned ${status}`));
+				await this.recordRetry(target, row, new Error(`Federation target returned ${status}`));
 				return;
 			}
 			this.deps.logger.warn(
-				{peer: peer.instanceId, eventId: row.event_id, status},
+				{peer: target.instanceId, eventId: row.event_id, status},
 				'Dropping federation event rejected by peer',
 			);
-			await this.deps.repository.delete(peer.instanceId, row.event_id);
+			await this.deps.repository.delete(target.instanceId, row.event_id);
 			federationOutboxTotal.inc('result="rejected_dropped"');
 		}
 	}
 
-	private async recordRetry(peer: FederationPeerConfig, row: FederationOutboxRow, error: unknown): Promise<void> {
+	private async recordRetry(target: FederationDeliveryTarget, row: FederationOutboxRow, error: unknown): Promise<void> {
 		const attempts = row.attempts + 1;
 		const now = this.now();
 		const message = error instanceof Error ? error.message : String(error);
-		if (attempts >= this.deps.config.maxAttempts) {
+		if (this.isExpired(row, now)) {
 			this.deps.logger.warn(
-				{peer: peer.instanceId, eventId: row.event_id, attempts, error: message},
-				'Dropping federation event after exhausting retries',
+				{peer: target.instanceId, eventId: row.event_id, attempts, createdAt: row.created_at, error: message},
+				'Dropping federation event after retention window',
 			);
-			await this.deps.repository.delete(peer.instanceId, row.event_id);
-			federationOutboxTotal.inc('result="exhausted"');
+			await this.deps.repository.delete(target.instanceId, row.event_id);
+			federationOutboxTotal.inc('result="expired"');
 			return;
 		}
 		federationOutboxTotal.inc('result="retry"');
 		const delayMs = this.retryDelayMs(attempts);
 		await this.deps.repository.markAttempt({
-			targetInstanceId: peer.instanceId,
+			targetInstanceId: target.instanceId,
 			eventId: row.event_id,
 			attempts,
 			nextAttemptAt: new Date(now.getTime() + delayMs),
 			lastAttemptAt: now,
 			lastError: message,
 		});
+	}
+
+	private isExpired(row: FederationOutboxRow, now: Date): boolean {
+		return now.getTime() >= row.created_at.getTime() + this.deps.config.retentionMs;
 	}
 
 	private retryDelayMs(attempts: number): number {

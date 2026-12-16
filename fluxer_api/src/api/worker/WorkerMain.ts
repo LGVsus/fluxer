@@ -9,6 +9,7 @@ import {
 } from '@app/api/database/capture/CassandraWriteCaptureLifecycle';
 import {ensurePostgresKvSchema, PostgresKvQueryExecutor} from '@app/api/database/PostgresKvQueryExecutor';
 import {getFederationConfig} from '@app/api/federation/FederationConfig';
+import {getRelayConfig} from '@app/api/federation/relay/RelayConfig';
 import {
 	activityEventsPublishing,
 	jetStreamActivityPublisher,
@@ -99,6 +100,14 @@ function registerCronJobs(cron: CronScheduler, jobsStreamMaxAgeMs: number, kvCli
 	cron.upsert('reconcileFederationInbox', 'reconcileFederationInbox', {}, '*/30 * * * * *', {
 		ledger: false,
 		enabled: () => getFederationConfig().enabled,
+	});
+	cron.upsert('syncFederationRelay', 'syncFederationRelay', {}, '*/30 * * * * *', {
+		ledger: false,
+		enabled: () => getFederationConfig().enabled && Boolean(getFederationConfig().relay),
+	});
+	cron.upsert('cleanupFederationRelay', 'cleanupFederationRelay', {}, '0 */5 * * * *', {
+		ledger: false,
+		enabled: () => getRelayConfig().enabled,
 	});
 	if (Config.cachePurge.adapter !== 'none') {
 		cron.upsert('processCachePurgeQueue', 'processCachePurgeQueue', {}, '*/10 * * * * *', {ledger: false});
