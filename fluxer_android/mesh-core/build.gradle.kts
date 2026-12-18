@@ -12,6 +12,10 @@ dependencies {
 	testImplementation(kotlin("test"))
 }
 
+tasks.test {
+	failOnNoDiscoveredTests = false
+}
+
 val parityTest by tasks.registering(JavaExec::class) {
 	group = "verification"
 	description = "Runs the TypeScript/Kotlin mesh protocol parity fixture."
