@@ -2,10 +2,7 @@
 name: Android Mesh Core
 
 on:
-  pull_request:
-    paths:
-      - 'fluxer_android/**'
-      - '.github/workflows/mesh-core.yml'
+  pull_request:'
   push:
     branches:
       - main
