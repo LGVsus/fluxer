@@ -6,12 +6,17 @@ const DEFAULT_ADMIN_OAUTH_CLIENT_ID: &str = "1234567890123456789";
 const STORAGE_BACKEND_ENV: &str = "FLUXER_STORAGE_BACKEND";
 const STORAGE_BACKEND_S3: &str = "s3";
 const STORAGE_BACKEND_FILESYSTEM: &str = "filesystem";
+const SESSION_TTL_HOURS_ENV: &str = "FLUXER_ADMIN_SESSION_TTL_HOURS";
+const MAX_SESSION_TTL_HOURS: u64 = 168;
+const SSO_MAX_AUTH_AGE_ENV: &str = "FLUXER_ADMIN_SSO_MAX_AUTH_AGE_SECONDS";
+const MAX_SSO_AUTH_AGE_SECONDS: u64 = 3600;
 
 #[derive(Clone, Debug)]
 pub struct AdminConfig {
     pub host: String,
     pub port: u16,
     pub secret_key_base: String,
+    pub session_ttl_seconds: u64,
     pub base_path: String,
     pub api_endpoint: String,
     pub api_public_endpoint: String,
@@ -25,6 +30,7 @@ pub struct AdminConfig {
     pub oauth_redirect_uri: String,
     pub build_version: String,
     pub self_hosted: bool,
+    pub update_state_path: Option<String>,
     pub proxy: ProxyConfig,
     pub sso: Option<SsoConfig>,
 }
@@ -37,6 +43,7 @@ pub struct SsoConfig {
     pub redirect_uri: String,
     pub display_name: Option<String>,
     pub only: bool,
+    pub max_auth_age_seconds: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -45,12 +52,45 @@ pub struct ProxyConfig {
     pub client_ip_header_name: String,
 }
 
+fn instance_origin(env: &EnvMap) -> Option<String> {
+    let non_empty = |key: &str| {
+        env.value(key)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    };
+    if let Some(origin) = non_empty("FLUXER_PUBLIC_ORIGIN") {
+        return Some(trim_trailing_slash(&origin));
+    }
+    let domain = non_empty("FLUXER_DOMAIN").or_else(|| non_empty("FLUXER_BASE_DOMAIN"))?;
+    let scheme = non_empty("FLUXER_PUBLIC_SCHEME").unwrap_or_else(|| "https".to_owned());
+    Some(format!("{scheme}://{domain}"))
+}
+
+fn endpoint_or_derived(env: &EnvMap, key: &str, path: &str) -> anyhow::Result<String> {
+    if let Some(value) = env.value(key).filter(|value| !value.trim().is_empty()) {
+        return Ok(trim_trailing_slash(value.trim()));
+    }
+    let origin = instance_origin(env).ok_or_else(|| {
+        anyhow::anyhow!(
+            "{key} is required when FLUXER_DOMAIN and FLUXER_PUBLIC_ORIGIN are both empty"
+        )
+    })?;
+    Ok(format!("{origin}{path}"))
+}
+
 impl AdminConfig {
     pub fn from_env(env: &EnvMap) -> anyhow::Result<Self> {
         let base_path = normalize_base_path(&env.read("FLUXER_ADMIN_BASE_PATH", ""));
-        let admin_endpoint = env.normalize_public_endpoint(&trim_trailing_slash(
-            &env.read("FLUXER_ADMIN_ENDPOINT", "https://admin.fluxer.app"),
-        ))?;
+        let admin_path = if base_path.is_empty() {
+            "/admin"
+        } else {
+            base_path.as_str()
+        };
+        let admin_endpoint = env.normalize_public_endpoint(&endpoint_or_derived(
+            env,
+            "FLUXER_ADMIN_ENDPOINT",
+            admin_path,
+        )?)?;
         let oauth_redirect_uri = env.normalize_public_endpoint(&env.read(
             "FLUXER_ADMIN_OAUTH_REDIRECT_URI",
             &format!("{admin_endpoint}/oauth2_callback"),
@@ -69,25 +109,28 @@ impl AdminConfig {
                 .parse()
                 .unwrap_or(3020),
             secret_key_base,
+            session_ttl_seconds: session_ttl_seconds_from_env(env)?,
             base_path,
-            api_endpoint: trim_trailing_slash(
-                &env.read("FLUXER_API_ENDPOINT", "https://api.fluxer.app"),
-            ),
+            api_endpoint: endpoint_or_derived(env, "FLUXER_API_ENDPOINT", "/api")?,
             api_public_endpoint: env.normalize_public_endpoint(&trim_trailing_slash(
                 &env.read("FLUXER_API_PUBLIC_ENDPOINT", ""),
             ))?,
-            media_endpoint: env.normalize_public_endpoint(&trim_trailing_slash(
-                &env.read("FLUXER_MEDIA_ENDPOINT", "https://media.fluxer.app"),
-            ))?,
+            media_endpoint: env.normalize_public_endpoint(&endpoint_or_derived(
+                env,
+                "FLUXER_MEDIA_ENDPOINT",
+                "/media",
+            )?)?,
             static_cdn_endpoint: env.normalize_public_endpoint(&trim_trailing_slash(
                 &env.read("FLUXER_STATIC_CDN_ENDPOINT", ""),
             ))?,
             reports_bucket_origins: reports_bucket_origins_from_env(env)?,
 
             admin_endpoint,
-            web_app_endpoint: env.normalize_public_endpoint(&trim_trailing_slash(
-                &env.read("FLUXER_APP_ENDPOINT", "https://app.fluxer.app"),
-            ))?,
+            web_app_endpoint: env.normalize_public_endpoint(&endpoint_or_derived(
+                env,
+                "FLUXER_APP_ENDPOINT",
+                "",
+            )?)?,
             oauth_client_id: env.read(
                 "FLUXER_ADMIN_OAUTH_CLIENT_ID",
                 DEFAULT_ADMIN_OAUTH_CLIENT_ID,
@@ -99,6 +142,8 @@ impl AdminConfig {
                 env!("CARGO_PKG_VERSION"),
             ),
             self_hosted: env.read_bool("FLUXER_SELF_HOSTED", false),
+            update_state_path: Some(env.read("FLUXER_UPDATE_STATE_PATH", ""))
+                .filter(|path| !path.trim().is_empty()),
             proxy: ProxyConfig {
                 trust_client_ip_header: env.read_bool("FLUXER_TRUST_CLIENT_IP_HEADER", false),
                 client_ip_header_name: env
@@ -158,6 +203,21 @@ impl AdminConfig {
     }
 }
 
+fn session_ttl_seconds_from_env(env: &EnvMap) -> anyhow::Result<u64> {
+    let raw = env.read(SESSION_TTL_HOURS_ENV, &MAX_SESSION_TTL_HOURS.to_string());
+    let hours = raw
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|hours| (1..=MAX_SESSION_TTL_HOURS).contains(hours))
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "{SESSION_TTL_HOURS_ENV} must be a whole number of hours from 1 to {MAX_SESSION_TTL_HOURS}"
+            )
+        })?;
+    Ok(hours * 3600)
+}
+
 fn sso_config_from_env(env: &EnvMap, admin_endpoint: &str) -> anyhow::Result<Option<SsoConfig>> {
     let issuer = env
         .value("FLUXER_ADMIN_SSO_ISSUER")
@@ -189,7 +249,21 @@ fn sso_config_from_env(env: &EnvMap, admin_endpoint: &str) -> anyhow::Result<Opt
             .value("FLUXER_ADMIN_SSO_DISPLAY_NAME")
             .map(|value| value.trim().to_owned()),
         only,
+        max_auth_age_seconds: sso_max_auth_age_from_env(env)?,
     }))
+}
+
+fn sso_max_auth_age_from_env(env: &EnvMap) -> anyhow::Result<u64> {
+    env.read(SSO_MAX_AUTH_AGE_ENV, "0")
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|seconds| *seconds <= MAX_SSO_AUTH_AGE_SECONDS)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "{SSO_MAX_AUTH_AGE_ENV} must be a whole number of seconds from 0 to {MAX_SSO_AUTH_AGE_SECONDS}"
+            )
+        })
 }
 
 fn endpoint_origin(endpoint: &str) -> Option<String> {
@@ -316,9 +390,12 @@ mod tests {
 
     fn config_with(pairs: &[(&str, &str)]) -> anyhow::Result<AdminConfig> {
         AdminConfig::from_env(&EnvMap::from_pairs(
-            [("FLUXER_ADMIN_SECRET_KEY_BASE", "secret")]
-                .into_iter()
-                .chain(pairs.iter().copied()),
+            [
+                ("FLUXER_ADMIN_SECRET_KEY_BASE", "secret"),
+                ("FLUXER_DOMAIN", "chat.example.test"),
+            ]
+            .into_iter()
+            .chain(pairs.iter().copied()),
         ))
     }
 

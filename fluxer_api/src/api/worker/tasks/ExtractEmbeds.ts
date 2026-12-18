@@ -27,7 +27,7 @@ import {deleteMessageSearchDocuments} from '@app/api/search/MessageSearchIndexCl
 import * as UnfurlerUtils from '@app/api/utils/UnfurlerUtils';
 import {getWorkerDependencies} from '@app/api/worker/WorkerContext';
 import {MessageFlags} from '@fluxer/constants/src/ChannelConstants';
-import {MAX_EMBEDS_PER_MESSAGE} from '@fluxer/constants/src/LimitConstants';
+import {MAX_EMBEDS_PER_MESSAGE, MAX_UNFURLED_EMBEDS_PER_MESSAGE} from '@fluxer/constants/src/LimitConstants';
 import {ContentBlockedError} from '@fluxer/errors/src/domains/content/ContentBlockedError';
 import type {ICacheService} from '@pkgs/cache/src/ICacheService';
 import type {WorkerTaskHandler} from '@pkgs/worker/src/contracts/WorkerTask';
@@ -357,8 +357,8 @@ function buildOrderedEmbeds(
 		if (embeds) {
 			orderedEmbeds.push(...embeds);
 		}
-		if (orderedEmbeds.length >= MAX_EMBEDS_PER_MESSAGE) {
-			return orderedEmbeds.slice(0, MAX_EMBEDS_PER_MESSAGE);
+		if (orderedEmbeds.length >= MAX_UNFURLED_EMBEDS_PER_MESSAGE) {
+			return orderedEmbeds.slice(0, MAX_UNFURLED_EMBEDS_PER_MESSAGE);
 		}
 	}
 	return orderedEmbeds;
@@ -445,7 +445,7 @@ const extractEmbeds: WorkerTaskHandler = async (payload, helpers) => {
 	}
 	const guildId =
 		validated.guildId && validated.guildId !== 'null' ? createGuildID(BigInt(validated.guildId)) : channel.guildId;
-	const extractedUrls = UnfurlerUtils.extractURLs(message.content);
+	const extractedUrls = await UnfurlerUtils.extractURLs(message.content);
 	const urls = extractedUrls.slice(0, MAX_UNFURL_URLS_PER_MESSAGE);
 	if (urls.length === 0) {
 		Logger.info({messageId: messageId.toString()}, 'Skipping extractEmbeds: no URLs found in content');

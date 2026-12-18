@@ -9,6 +9,7 @@ export const AppStorageKey = Object.freeze({
 	ACCOUNT_RESET_KEPT_KEYS: 'fluxer:internal:account-reset-kept-keys',
 	ACCOUNT_THEME: 'AccountTheme',
 	ACCOUNT_THEME_MODE: 'AccountThemeMode',
+	APP_FONT: 'AppFont',
 	AUTH_ACCOUNT_KEY: AuthSessionStorageKey.ActiveAccountKey,
 	AUTH_DESKTOP_CLIENT_INTRO_COMPLETED: 'fluxer:auth:desktop-client-intro:completed',
 	AUTH_DESKTOP_CLIENT_PERMISSIONS_SKIPPED: 'fluxer:auth:desktop-client-intro:permissions-skipped',
@@ -17,6 +18,9 @@ export const AppStorageKey = Object.freeze({
 	AUTH_SESSION_TOKEN: AuthSessionStorageKey.Token,
 	AUTH_SESSION_USER_ID: AuthSessionStorageKey.UserId,
 	DELETED_KEYS: 'fluxer:internal:deleted-keys',
+	FAVORITES_LOCAL_COPIES_PREFIX: 'fluxer:favorites:local-copies',
+	FAVORITES_PICKER_SORT: 'fluxer:favorites:picker-sort',
+	FAVORITES_ROLLOUT_PREFIX: 'fluxer:favorites:rollout-enabled',
 	I18N_CHOSEN_LOCALE: 'fluxer:i18n:chosen-locale',
 	INSTALLATION_THEME: 'InstallationTheme',
 	MESSAGING_DRAFTS: APP_STORAGE_DRAFTS_KEY,
@@ -39,10 +43,12 @@ export const AppStorageKey = Object.freeze({
 	UI_CHANNEL_PINS_POPOUT_SIZE: 'fluxer:ui:channel-pins-popout-size',
 	UI_EXPRESSION_PICKER_SIZE: 'fluxer:ui:expression-picker-size',
 	UI_INBOX_OTHER_ACCOUNTS_COLLAPSED: 'fluxer:ui:inbox-other-accounts-collapsed',
+	UI_INCOMING_CALL_ANCHOR: 'fluxer:ui:incoming-call-anchor',
+	UI_INCOMING_CALL_POSITION: 'fluxer:ui:incoming-call-position',
 	UI_INBOX_POPOUT_SIZE: 'fluxer:ui:inbox-popout-size',
 	UI_SIDEBAR_WIDTH: 'fluxer:ui:sidebar-width',
 	VOICE_SETTINGS: 'VoiceSettings',
-	WINDOWS_FONT: 'WindowsFont',
+	WINDOWS_FONT_LEGACY: 'WindowsFont',
 } as const);
 
 export type AppStorageKey = (typeof AppStorageKey)[keyof typeof AppStorageKey];
@@ -57,6 +63,7 @@ export const LegacySharedContentReviewState = Object.freeze({
 
 const GLOBAL_APP_STORAGE_KEY_LOOKUP: Readonly<Record<string, true>> = Object.freeze({
 	[AppStorageKey.ACCOUNT_KEYBINDS]: true,
+	[AppStorageKey.APP_FONT]: true,
 	[AppStorageKey.AUTH_ACCOUNT_KEY]: true,
 	[AppStorageKey.AUTH_DESKTOP_CLIENT_INTRO_COMPLETED]: true,
 	[AppStorageKey.AUTH_DESKTOP_CLIENT_PERMISSIONS_SKIPPED]: true,
@@ -77,11 +84,21 @@ const GLOBAL_APP_STORAGE_KEY_LOOKUP: Readonly<Record<string, true>> = Object.fre
 	[AppStorageKey.THEME_LIBRARY_THEMES]: true,
 	[AppStorageKey.THEME_PROFILES_MIGRATED]: true,
 	[AppStorageKey.UI_INBOX_OTHER_ACCOUNTS_COLLAPSED]: true,
-	[AppStorageKey.WINDOWS_FONT]: true,
+	[AppStorageKey.UI_INCOMING_CALL_ANCHOR]: true,
+	[AppStorageKey.UI_INCOMING_CALL_POSITION]: true,
+	[AppStorageKey.WINDOWS_FONT_LEGACY]: true,
 });
 
 function keyStartsWithPrefix(key: string, prefix: AppStorageKey): boolean {
 	return key.startsWith(`${prefix}:`);
+}
+
+export function favoritesLocalCopiesKey(userId: string): string {
+	return `${AppStorageKey.FAVORITES_LOCAL_COPIES_PREFIX}:${userId}`;
+}
+
+export function favoritesRolloutKey(userId: string): string {
+	return `${AppStorageKey.FAVORITES_ROLLOUT_PREFIX}:${userId}`;
 }
 
 export function ssoPendingContextKey(state: string): string {

@@ -1470,6 +1470,7 @@ export function TestHarnessController(app: HonoApp) {
 				mention_channels: null,
 				attachments: null,
 				embeds: null,
+				poll: null,
 				sticker_items: null,
 				message_reference: null,
 				message_snapshots: null,
@@ -1748,7 +1749,7 @@ export function TestHarnessController(app: HonoApp) {
 		const updatedUser = await userRepository.findUnique(userId);
 		if (updatedUser) {
 			const searchRepo = new UserSearchRepository();
-			await searchRepo.indexUser(updatedUser);
+			searchRepo.indexUser(updatedUser);
 		}
 		return ctx.json({
 			success: true,

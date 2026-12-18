@@ -9,28 +9,34 @@ import {
 import {GifPicker} from '@app/features/channel/components/pickers/gif/GifPicker';
 import {MemesPicker} from '@app/features/channel/components/pickers/memes/MemesPicker';
 import {StickersPicker} from '@app/features/channel/components/StickersPicker';
-
+import type {EmojiUsageHistory} from '@app/features/emoji/state/Emoji';
 import ExpressionPicker from '@app/features/emoji/state/ExpressionPicker';
 import type {FlatEmoji} from '@app/features/emoji/types/EmojiTypes';
 import styles from '@app/features/expressions/components/popouts/ExpressionPickerPopout.module.css';
 import type {GuildSticker} from '@app/features/expressions/models/GuildSticker';
 import * as StickerSendUtils from '@app/features/expressions/utils/StickerSendUtils';
+import {FavoritesCollection} from '@app/features/favorites/components/FavoritesCollection';
+import FavoritesRollout from '@app/features/favorites/state/FavoritesRollout';
 import {
 	EMOJIS_DESCRIPTOR,
 	EXPRESSION_PICKER_CATEGORIES_DESCRIPTOR,
+	FAVORITES_DESCRIPTOR,
 	GIFS_DESCRIPTOR,
 	MEDIA_DESCRIPTOR,
 	STICKERS_DESCRIPTOR,
 } from '@app/features/i18n/utils/CommonMessageDescriptors';
+import type {KeybindCommand} from '@app/features/input/state/InputKeybind';
 import {AppStorageKey} from '@app/features/platform/state/AppStorageKeys';
 import {ComponentBus} from '@app/features/platform/utils/ComponentBus';
 import {remFromPx} from '@app/features/theme/layout/RemFromPx';
 import {useResizablePane} from '@app/features/ui/hooks/useResizablePane';
+import {TooltipWithKeybind} from '@app/features/ui/keybind_hint/KeybindHint';
 import {
 	type ResizablePaneHandleLabels,
 	ResizablePaneHandles,
 } from '@app/features/ui/resizable_pane/ResizablePaneHandles';
 import {getNextTabIndex, getTabNavigationDirection} from '@app/features/ui/tabs/TabKeyboardNavigation';
+import {Tooltip} from '@app/features/ui/tooltip/Tooltip';
 import type {I18n} from '@lingui/core';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
@@ -110,17 +116,20 @@ export type ExpressionPickerTabType = 'gifs' | 'memes' | 'stickers' | 'emojis';
 interface ExpressionPickerCategory {
 	type: ExpressionPickerTabType;
 	label: string;
+	keybindAction: KeybindCommand;
 	renderComponent: (props: {
 		channelId?: string;
 		roleIconGuildId?: string;
+		usageHistory?: EmojiUsageHistory;
 		onSelect: (emoji: FlatEmoji, shiftKey?: boolean) => void;
 		onClose?: () => void;
 	}) => React.ReactNode;
 }
 
-const createAllCategories = (i18n: I18n): Array<ExpressionPickerCategory> => [
+const createAllCategories = (i18n: I18n, favoritesEnabled: boolean): Array<ExpressionPickerCategory> => [
 	{
 		type: 'gifs' as const,
+		keybindAction: 'chat_toggle_gif',
 		label: i18n._(GIFS_DESCRIPTOR),
 		renderComponent: ({onClose}) => (
 			<GifPicker onClose={onClose} data-flx="expressions.expression-picker-popout.render-component.gif-picker" />
@@ -128,13 +137,21 @@ const createAllCategories = (i18n: I18n): Array<ExpressionPickerCategory> => [
 	},
 	{
 		type: 'memes' as const,
-		label: i18n._(MEDIA_DESCRIPTOR),
-		renderComponent: ({onClose}) => (
-			<MemesPicker onClose={onClose} data-flx="expressions.expression-picker-popout.render-component.memes-picker" />
-		),
+		keybindAction: 'chat_toggle_saved_media',
+		label: i18n._(favoritesEnabled ? FAVORITES_DESCRIPTOR : MEDIA_DESCRIPTOR),
+		renderComponent: ({onClose}) =>
+			favoritesEnabled ? (
+				<FavoritesCollection
+					onClose={onClose}
+					data-flx="expressions.expression-picker-popout.render-component.favorites-collection"
+				/>
+			) : (
+				<MemesPicker onClose={onClose} data-flx="expressions.expression-picker-popout.render-component.memes-picker" />
+			),
 	},
 	{
 		type: 'stickers' as const,
+		keybindAction: 'chat_toggle_sticker',
 		label: i18n._(STICKERS_DESCRIPTOR),
 		renderComponent: ({channelId, onClose}) => {
 			const handleStickerSelect = (sticker: GuildSticker, shiftKey?: boolean) => {
@@ -160,11 +177,13 @@ const createAllCategories = (i18n: I18n): Array<ExpressionPickerCategory> => [
 	},
 	{
 		type: 'emojis' as const,
+		keybindAction: 'chat_toggle_emoji',
 		label: i18n._(EMOJIS_DESCRIPTOR),
-		renderComponent: ({channelId, roleIconGuildId, onSelect}) => (
+		renderComponent: ({channelId, roleIconGuildId, usageHistory, onSelect}) => (
 			<EmojiPicker
 				channelId={channelId}
 				roleIconGuildId={roleIconGuildId}
+				usageHistory={usageHistory}
 				handleSelect={onSelect}
 				data-flx="expressions.expression-picker-popout.render-component.emoji-picker"
 			/>
@@ -175,6 +194,7 @@ const createAllCategories = (i18n: I18n): Array<ExpressionPickerCategory> => [
 interface ExpressionPickerPopoutProps {
 	channelId?: string;
 	roleIconGuildId?: string;
+	usageHistory?: EmojiUsageHistory;
 	onEmojiSelect: (emoji: FlatEmoji, shiftKey?: boolean) => void;
 	onClose?: () => void;
 	visibleTabs?: Array<ExpressionPickerTabType>;
@@ -195,32 +215,21 @@ export const ExpressionPickerPopout = observer(
 	({
 		channelId,
 		roleIconGuildId,
+		usageHistory,
 		onEmojiSelect,
 		onClose,
 		visibleTabs = ['gifs', 'memes', 'stickers', 'emojis'],
 	}: ExpressionPickerPopoutProps) => {
 		const {i18n} = useLingui();
+		const favoritesEnabled = FavoritesRollout.enabled;
 		const categories = useMemo(() => {
-			const all = createAllCategories(i18n);
+			const all = createAllCategories(i18n, favoritesEnabled);
 			return all.filter(
 				(category) => visibleTabs.includes(category.type) && (category.type !== 'gifs' || RuntimeConfig.gifEnabled),
 			);
-		}, [i18n.locale, visibleTabs, RuntimeConfig.gifEnabled]);
+		}, [i18n.locale, visibleTabs, RuntimeConfig.gifEnabled, favoritesEnabled]);
 
 		const selectedTab = ExpressionPicker.selectedTab;
-		const setSelectedTab = useCallback(
-			(tab: ExpressionPickerTabType) => {
-				if (tab === selectedTab) {
-					return;
-				}
-
-				const pickerChannelId = ExpressionPicker.channelId;
-				if (pickerChannelId) {
-					ExpressionPicker.toggle(pickerChannelId, tab);
-				}
-			},
-			[selectedTab],
-		);
 		const selectedCategory = categories.find((category) => category.type === selectedTab) || categories[0];
 		const containerRef = useRef<HTMLDivElement>(null);
 		const tabRefs = useRef<Map<ExpressionPickerTabType, HTMLButtonElement>>(new Map());
@@ -263,7 +272,7 @@ export const ExpressionPickerPopout = observer(
 				const nextCategory = categories[nextIndex];
 				if (nextCategory == null) return;
 				const nextTab = nextCategory.type;
-				setSelectedTab(nextTab);
+				ExpressionPicker.setTab(nextTab);
 				const ownerWindow = event.currentTarget.ownerDocument.defaultView;
 				if (ownerWindow == null) return;
 				ownerWindow.requestAnimationFrame(() => {
@@ -271,7 +280,7 @@ export const ExpressionPickerPopout = observer(
 					if (nextTabElement != null) nextTabElement.focus();
 				});
 			},
-			[categories, setSelectedTab],
+			[categories],
 		);
 		const showTabs = categories.length > 1;
 		const isRoleIconPicker = roleIconGuildId !== undefined;
@@ -300,7 +309,7 @@ export const ExpressionPickerPopout = observer(
 								>
 									{categories.map((category) => {
 										const isSelected = selectedCategory.type === category.type;
-										return (
+										const tab = (
 											<button
 												key={category.type}
 												ref={(element) => {
@@ -316,12 +325,28 @@ export const ExpressionPickerPopout = observer(
 												aria-selected={isSelected}
 												tabIndex={isSelected ? 0 : -1}
 												className={clsx(styles.tab, isSelected ? styles.tabActive : styles.tabInactive)}
-												onClick={() => setSelectedTab(category.type)}
+												onClick={() => ExpressionPicker.setTab(category.type)}
 												onKeyDown={(event) => handleTabKeyDown(event, category.type)}
 												data-flx="expressions.expression-picker-popout.tab.button"
 											>
 												{category.label}
 											</button>
+										);
+										return (
+											<Tooltip
+												key={category.type}
+												text={() => (
+													<TooltipWithKeybind
+														label={category.label}
+														action={category.keybindAction}
+														data-flx="expressions.expression-picker-popout.tab.tooltip-keybind"
+													/>
+												)}
+												position="top"
+												data-flx="expressions.expression-picker-popout.tab.tooltip"
+											>
+												{tab}
+											</Tooltip>
 										);
 									})}
 								</div>
@@ -334,7 +359,13 @@ export const ExpressionPickerPopout = observer(
 						/>
 					</div>
 					<div className={styles.content} data-flx="expressions.expression-picker-popout.content">
-						{selectedCategory.renderComponent({channelId, roleIconGuildId, onSelect: handleEmojiSelect, onClose})}
+						{selectedCategory.renderComponent({
+							channelId,
+							roleIconGuildId,
+							usageHistory,
+							onSelect: handleEmojiSelect,
+							onClose,
+						})}
 					</div>
 					{!isRoleIconPicker && (
 						<ResizablePaneHandles

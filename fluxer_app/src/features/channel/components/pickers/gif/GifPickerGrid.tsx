@@ -4,24 +4,30 @@ import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import styles from '@app/features/channel/components/GifPicker.module.css';
 import {buildGifPickerGridData} from '@app/features/channel/components/pickers/gif/GifPickerGridData';
 import {GifPickerGridItem} from '@app/features/channel/components/pickers/gif/GifPickerGridItem';
+import {selectGifPickerGif} from '@app/features/channel/components/pickers/gif/GifPickerSelect';
 import type {GifPickerState} from '@app/features/channel/components/pickers/gif/GifPickerState';
 import type {GifPickerGridItemData} from '@app/features/channel/components/pickers/gif/GifPickerTypes';
 import {computeMasonryColumns} from '@app/features/channel/components/pickers/shared/ComputeColumns';
 import {MasonryVirtualGrid} from '@app/features/channel/components/pickers/shared/MasonryVirtualGrid';
-import {MASONRY_PADDING_PX} from '@app/features/channel/components/pickers/shared/PickerConstants';
 import ExpressionPicker from '@app/features/emoji/state/ExpressionPicker';
 import type {Gif} from '@app/features/expressions/commands/GifCommands';
-import * as GifCommands from '@app/features/expressions/commands/GifCommands';
+import type {FavoriteMeme} from '@app/features/expressions/models/FavoriteMeme';
 import FavoriteGif from '@app/features/expressions/state/FavoriteGif';
 import FavoriteMemes from '@app/features/expressions/state/FavoriteMemes';
-import * as GifSlugUtils from '@app/features/expressions/utils/GifSlugUtils';
+import FavoriteItems from '@app/features/favorites/state/FavoriteItems';
+import FavoritesRollout from '@app/features/favorites/state/FavoritesRollout';
+import {favoritesGifEntries} from '@app/features/favorites/utils/FavoriteTargets';
 import {FAVORITES_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
 import AttachmentUrlRefresher from '@app/features/messaging/state/AttachmentUrlRefresher';
 import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
+import {remFromPx} from '@app/features/theme/layout/RemFromPx';
+import {getAppRemScale} from '@app/features/ui/utils/AppZoomUtils';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
 import {observer} from 'mobx-react-lite';
 import {useCallback, useMemo} from 'react';
+
+const NO_MEMES: ReadonlyArray<FavoriteMeme> = [];
 
 const TRENDING_GIFS_DESCRIPTOR = msg({
 	message: 'Trending GIFs',
@@ -49,13 +55,15 @@ export const GifPickerGrid = observer(
 		onContentSizeChange?: (contentSize: number) => void;
 	}) => {
 		const {i18n} = useLingui();
-		const tileSpacing = 8;
-		const columns = computeMasonryColumns(viewportWidth, tileSpacing, {minColumns: 2});
-		const favoriteMemes = FavoriteMemes.memes;
+		const columns = computeMasonryColumns(viewportWidth, {minColumns: 2});
+		const favoritesEnabled = FavoritesRollout.enabled;
+		const heldItems = favoritesEnabled ? FavoriteItems.items : null;
+		const favoritesGifs = useMemo(() => (heldItems ? favoritesGifEntries(heldItems) : null), [heldItems]);
+		const favoriteMemes = favoritesEnabled ? NO_MEMES : FavoriteMemes.memes;
 		const favoriteMemesVersion = favoriteMemes.length;
-		const favoriteGifs = FavoriteGif.favoriteGifs;
+		const favoriteGifs = favoritesGifs ?? FavoriteGif.favoriteGifs;
 		const favoriteGifsVersion = favoriteGifs.length;
-		const useSavedMediaForGifFavorites = FavoriteGif.saveGifFavoritesAsSavedMedia;
+		const useSavedMediaForGifFavorites = !favoritesEnabled && FavoriteGif.saveGifFavoritesAsSavedMedia;
 		const attachmentUrlRevision = AttachmentUrlRefresher.revision;
 		const data: Array<GifPickerGridItemData> = useMemo(() => {
 			let surface: 'favorites' | 'featured' | 'results' = 'results';
@@ -98,16 +106,19 @@ export const GifPickerGrid = observer(
 		]);
 		const itemKeys = useMemo(() => data.filter((item) => item.type !== 'skeleton').map((item) => item.key), [data]);
 		const itemByKey = useMemo(() => new Map(data.map((item) => [item.key, item])), [data]);
-		const bottomPaddingPx = MASONRY_PADDING_PX * 2;
 		const handleShowFavorites = useCallback(() => {
-			if (FavoriteGif.saveGifFavoritesAsSavedMedia && FavoriteGif.favoriteGifs.length === 0) {
+			if (
+				!FavoritesRollout.enabled &&
+				FavoriteGif.saveGifFavoritesAsSavedMedia &&
+				FavoriteGif.favoriteGifs.length === 0
+			) {
 				ExpressionPicker.setTab('memes');
 			} else {
 				store.goToFavorites();
 			}
 		}, [store]);
 		const handleSelectByKey = useCallback(
-			(itemKey: string) => {
+			(itemKey: string, shiftKey: boolean) => {
 				const item = itemByKey.get(itemKey);
 				if (!item || item.type === 'skeleton') return;
 				if (item.type === 'category') {
@@ -120,33 +131,29 @@ export const GifPickerGrid = observer(
 					}
 					return;
 				}
-				const {gif} = item;
-				const shareId = GifSlugUtils.resolveShareId(RuntimeConfig.gifProvider, gif);
-				if (shareId) {
-					GifCommands.registerShare(shareId, store.searchTerm);
-				}
-				if (selectGif) {
-					selectGif(gif);
-					onClose?.();
-				}
+				selectGifPickerGif(item.gif, {
+					searchTerm: store.searchTerm,
+					shiftKey,
+					autoSend: autoSendKlipyGifs,
+					selectGif,
+					onClose,
+				});
 			},
-			[itemByKey, handleShowFavorites, onClose, selectGif, store],
+			[itemByKey, handleShowFavorites, onClose, selectGif, store, autoSendKlipyGifs],
 		);
-		const suggestionsHeight = store.suggestions.length > 0 ? 60 : 0;
+		const suggestionsHeight = store.suggestions.length > 0 ? 60 * getAppRemScale() : 0;
 		return (
 			<MasonryVirtualGrid
 				data={data}
 				itemKeys={itemKeys}
 				columns={columns}
-				tileSpacing={tileSpacing}
 				viewportWidth={viewportWidth}
 				viewportHeight={viewportHeight}
 				scrollTop={scrollTop}
 				onContentSizeChange={onContentSizeChange}
-				bottomPaddingPx={bottomPaddingPx}
 				checkSuspension={() => QuickSwitcher.isOpen}
-				onSelectItemKey={(key) => {
-					handleSelectByKey(key);
+				onSelectItemKey={(key, shiftKey) => {
+					handleSelectByKey(key, shiftKey);
 				}}
 				tileKeyOf={(item) => item.key}
 				tileHeightOf={(item, _index, laneWidth) => {
@@ -162,7 +169,7 @@ export const GifPickerGrid = observer(
 						height: suggestionsHeight,
 						render: () =>
 							store.suggestions.length > 0 ? (
-								<div style={{padding: '10px'}} data-flx="channel.pickers.gif.gif-picker-grid.div">
+								<div style={{padding: remFromPx(10)}} data-flx="channel.pickers.gif.gif-picker-grid.div">
 									<div
 										className={styles.suggestionsContainer}
 										data-flx="channel.pickers.gif.gif-picker-grid.suggestions-container"

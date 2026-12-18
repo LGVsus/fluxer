@@ -3,6 +3,7 @@
 package stack
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -13,7 +14,14 @@ var Services = []string{
 	"snowflakes", "users", "gifs", "messages", "unfurl", RustService, ObjectsInitService,
 }
 
+var RetiredServices = []string{"snowflakes-shard", "users-shard", "gifs-shard", "messages-shard", "unfurl-shard"}
+
+func IsFluxerService(name string) bool {
+	return slices.Contains(Services, name) || slices.Contains(RetiredServices, name)
+}
+
 const (
+	Network            = "fluxer"
 	ObjectsInitService = "objects-init"
 	ObjectsVolume      = "objects-data"
 	SeaweedFSVolume    = "seaweedfs-data"
@@ -25,10 +33,6 @@ const (
 )
 
 var OneShot = map[string]bool{"seaweedfs-init": true, ObjectsInitService: true}
-
-var Volumes = []string{
-	"edge-data", "edge-config", "postgres-data", ValkeyVolume, "nats-data", "meilisearch-data", SeaweedFSVolume, ObjectsVolume,
-}
 
 var BackupVolumes = []string{SeaweedFSVolume, ObjectsVolume, ValkeyVolume, "nats-data", "meilisearch-data"}
 
@@ -46,12 +50,31 @@ var DataMounts = map[string]DataMount{
 	ObjectsVolume:      {Service: "media-proxy", Target: ObjectsRoot},
 }
 
+const (
+	SearchEngineVar       = "FLUXER_SEARCH_ENGINE"
+	SearchURLVar          = "FLUXER_SEARCH_URL"
+	MeilisearchBundledVar = "FLUXER_MEILISEARCH_BUNDLED"
+)
+
+func MeilisearchSearch(settings map[string]string) bool {
+	engine := strings.TrimSpace(settings[SearchEngineVar])
+	return engine == "" || engine == "meilisearch"
+}
+
+func ExternalMeilisearch(settings map[string]string) bool {
+	return MeilisearchSearch(settings) && strings.TrimSpace(settings[MeilisearchBundledVar]) == "false"
+}
+
 func FilesystemStorage(settings map[string]string) bool {
 	return strings.TrimSpace(settings["storage.backend"]) == "filesystem"
 }
 
 func KVPostgres(settings map[string]string) bool {
 	return strings.TrimSpace(settings["kv.mode"]) == "postgres"
+}
+
+func ExternalPostgres(settings map[string]string) bool {
+	return strings.TrimSpace(settings["FLUXER_POSTGRES_URL"]) != ""
 }
 
 func UploadsVolume(settings map[string]string) string {
@@ -81,7 +104,7 @@ func SkippedVolumes(settings map[string]string) []string {
 	return out
 }
 
-var PublishedPorts = []Port{
+var publishedPorts = []Port{
 	{Number: 80, Proto: "tcp"},
 	{Number: 443, Proto: "tcp"},
 	{Number: 443, Proto: "udp"},
@@ -101,9 +124,9 @@ const (
 )
 
 func Ports(env map[string]string) []Port {
-	out := make([]Port, 0, len(PublishedPorts))
+	out := make([]Port, 0, len(publishedPorts))
 	bundled := VoiceBundled(env[VoiceBundledKey])
-	for _, p := range PublishedPorts {
+	for _, p := range publishedPorts {
 		key := ""
 		switch {
 		case p.Number == 7881 && p.Proto == "tcp":

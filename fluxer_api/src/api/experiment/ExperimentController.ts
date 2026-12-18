@@ -11,7 +11,9 @@ import {entityTagMatches} from '@app/api/utils/EntityTag';
 import {lookupGeoip} from '@app/api/utils/IpUtils';
 import {Headers as HttpHeaders} from '@fluxer/constants/src/Headers';
 import {resolveDomainMigrationAssignment} from '@fluxer/schema/src/domains/admin/DomainMigrationSchemas';
+import {favoritesUserActive} from '@fluxer/schema/src/domains/admin/FavoritesConfigSchemas';
 import {guildVisitsUserActive} from '@fluxer/schema/src/domains/admin/GuildVisitsSchemas';
+import {selfAssignableRolesAccountActive} from '@fluxer/schema/src/domains/admin/SelfAssignableRolesSchemas';
 import {resolveVoiceP2pAssignment} from '@fluxer/schema/src/domains/admin/VoiceP2pSchemas';
 import {ExperimentAssignmentsResponse} from '@fluxer/schema/src/domains/experiment/ExperimentSchemas';
 
@@ -23,8 +25,7 @@ export function ExperimentController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'get_experiments',
 			summary: 'Get the experiment assignments',
-			description:
-				'Returns the polling cadence and every experiment assignment resolved for the authenticated user from the instance configuration. Clients revalidate with If-None-Match and receive 304 when nothing changed.',
+			description: 'Returns the experiment assignments for the current user.',
 			responseSchema: ExperimentAssignmentsResponse,
 			statusCode: [200, 304],
 			security: ['bearerToken', 'sessionToken', 'botToken'],
@@ -32,20 +33,32 @@ export function ExperimentController(app: HonoApp) {
 		}),
 		async (ctx) => {
 			const instanceConfigRepository = ctx.get('instanceConfigRepository');
-			const [delivery, domainMigrationConfig, channelThreadsConfig, voiceP2pConfig, geoip, guildVisitsConfig] =
-				await Promise.all([
-					instanceConfigRepository.getExperimentDeliveryConfig(),
-					instanceConfigRepository.getDomainMigrationConfig(),
-					instanceConfigRepository.getChannelThreadsConfig(),
-					instanceConfigRepository.getVoiceP2pConfig(),
-					lookupGeoip(ctx.req.raw),
-					instanceConfigRepository.getGuildVisitsConfig(),
-				]);
+			const [
+				delivery,
+				domainMigrationConfig,
+				channelThreadsConfig,
+				voiceP2pConfig,
+				geoip,
+				guildVisitsConfig,
+				selfAssignableRolesConfig,
+				favoritesConfig,
+			] = await Promise.all([
+				instanceConfigRepository.getExperimentDeliveryConfig(),
+				instanceConfigRepository.getDomainMigrationConfig(),
+				instanceConfigRepository.getChannelThreadsConfig(),
+				instanceConfigRepository.getVoiceP2pConfig(),
+				lookupGeoip(ctx.req.raw),
+				instanceConfigRepository.getGuildVisitsConfig(),
+				instanceConfigRepository.getSelfAssignableRolesConfig(),
+				instanceConfigRepository.getFavoritesConfig(),
+			]);
 			const user = ctx.get('user');
 			const userId = user.id.toString();
 			const targeting = await resolveExperimentTargeting(user, geoip.countryCode, [
 				domainMigrationConfig,
 				voiceP2pConfig,
+				selfAssignableRolesConfig,
+				favoritesConfig,
 			]);
 			const body: ExperimentAssignmentsResponse = {
 				poll_interval_seconds: delivery.poll_interval_seconds,
@@ -55,6 +68,19 @@ export function ExperimentController(app: HonoApp) {
 					plutonium_page: {enabled: true},
 					voice_p2p: resolveVoiceP2pAssignment(voiceP2pConfig, userId, targeting),
 					guild_visits: {enabled: guildVisitsUserActive(guildVisitsConfig, userId)},
+					self_assignable_roles: {
+						enabled: selfAssignableRolesAccountActive(
+							selfAssignableRolesConfig,
+							{id: userId, isBot: user.isBot},
+							targeting,
+						),
+						experiment_enabled: selfAssignableRolesConfig.enabled,
+					},
+					polls: {enabled: true, experiment_enabled: true},
+					favorites: {
+						enabled: favoritesUserActive(favoritesConfig, userId, targeting),
+						experiment_enabled: favoritesConfig.enabled,
+					},
 				},
 			};
 			body.assignments.channel_threads = {active: true, config_version: channelThreadsConfig.config_version};

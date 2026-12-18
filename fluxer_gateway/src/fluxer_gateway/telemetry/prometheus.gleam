@@ -3,8 +3,10 @@
 import fluxer_gateway/api/metrics as api_metrics
 import fluxer_gateway/cluster/dist_metrics
 import fluxer_gateway/cluster/metrics as cluster_metrics
+import fluxer_gateway/gateway/client_library
 import fluxer_gateway/gateway/socket_metrics
 import fluxer_gateway/guild/metrics as guild_metrics
+import fluxer_gateway/member_list/metrics as member_list_metrics
 import fluxer_gateway/nats/metrics as nats_metrics
 import fluxer_gateway/presence/counters as presence_counters
 import fluxer_gateway/rpc/metrics as rpc_metrics
@@ -201,6 +203,12 @@ fn session_specs() -> List(Spec) {
       Counter,
       "Buffered dispatches replayed to a socket by path",
       paths,
+    ),
+    Spec(
+      session_metrics.bot_identifies,
+      Counter,
+      "Bot sessions started by IDENTIFY, by client library",
+      Fixed("library", client_library.labels()),
     ),
   ]
 }
@@ -581,6 +589,12 @@ fn visitor_specs() -> List(Spec) {
 fn guild_specs() -> List(Spec) {
   [
     Spec(
+      guild_metrics.member_lookups,
+      Counter,
+      "Member lookups through the API after a guild member miss by result",
+      Fixed("result", guild_metrics.member_lookup_results),
+    ),
+    Spec(
       guild_metrics.starts,
       Counter,
       "Guild processes started on this node by origin",
@@ -603,6 +617,18 @@ fn guild_specs() -> List(Spec) {
       Counter,
       "Guild processes stopped by reason",
       Fixed("reason", guild_metrics.stop_reasons),
+    ),
+    Spec(
+      guild_metrics.unowned,
+      Gauge,
+      "Running guild processes whose bucket another live worker now holds",
+      Open,
+    ),
+    Spec(
+      guild_metrics.disowned,
+      Counter,
+      "Guild processes stopped because another live worker holds their bucket or their lease lapsed",
+      Fixed("reason", ["unowned", "lapsed"]),
     ),
     Spec(
       guild_metrics.loading_joins_expired,
@@ -633,6 +659,18 @@ fn guild_specs() -> List(Spec) {
       Counter,
       "Member list ranges requested in subscriptions",
       Plain,
+    ),
+    Spec(
+      member_list_metrics.frames,
+      Counter,
+      "Member list update frames delivered to sessions by kind",
+      Fixed("kind", member_list_metrics.kinds),
+    ),
+    Spec(
+      member_list_metrics.frame_bytes,
+      Counter,
+      "Member list update payload bytes delivered to sessions by kind",
+      Fixed("kind", member_list_metrics.kinds),
     ),
     Spec(
       guild_metrics.joins_admitted,

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {FEATURE_NEEDS_HTTPS_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
+import {isPageOnIPAddress} from '@app/features/auth/PasskeyAvailability';
+import {
+	FEATURE_NEEDS_HTTPS_DESCRIPTOR,
+	PASSKEYS_NEED_DOMAIN_DESCRIPTOR,
+} from '@app/features/i18n/utils/CommonMessageDescriptors';
 import {isInsecureBrowserContext} from '@app/features/platform/utils/SecureContext';
 import type {I18n} from '@lingui/core';
 import {msg} from '@lingui/core/macro';
@@ -39,6 +43,19 @@ const PASSKEY_SECURITY_ERROR_DESCRIPTOR = msg({
 const PASSKEY_NOT_SUPPORTED_DESCRIPTOR = msg({
 	message: 'This browser or authenticator cannot create the kind of passkey this instance asks for.',
 	comment: 'Error shown when the browser or security key does not support the requested passkey type.',
+});
+
+const PASSKEY_BUSY_DESCRIPTOR = msg({
+	message:
+		'Windows is still busy with another passkey request, maybe from another app or a browser tab. Close any open passkey prompt and try again.',
+	comment:
+		'Error shown in the Windows desktop app when Windows refuses a passkey prompt because another passkey request is still open on the computer.',
+});
+const PASSKEY_NO_PHONE_OPTION_DESCRIPTOR = msg({
+	message:
+		"The passkey prompt ended. On this computer the app can't use a passkey from your phone. To use your phone, choose Sign in with your browser.",
+	comment:
+		'Error shown in the desktop app after a passkey sign-in prompt ends on a computer whose system prompt has no option to use a passkey from a phone. "Sign in with your browser" is the label of a button on the same screen.',
 });
 
 const PASSKEY_FAILED_DESCRIPTOR = msg({
@@ -82,6 +99,10 @@ function withErrorName(message: string, name: string): string {
 	return `${message} (${name})`;
 }
 
+export function describePasskeyPhoneOptionMissing(i18n: I18n): string {
+	return i18n._(PASSKEY_NO_PHONE_OPTION_DESCRIPTOR);
+}
+
 export function describePasskeyPromptEnded(i18n: I18n): string {
 	return i18n._(PASSKEY_NOT_ALLOWED_DESCRIPTOR);
 }
@@ -92,6 +113,9 @@ export function describePasskeyError(i18n: I18n, error: unknown, rpId: string | 
 	}
 	if (!(error instanceof Error)) {
 		return null;
+	}
+	if (isPageOnIPAddress()) {
+		return withErrorName(i18n._(PASSKEYS_NEED_DOMAIN_DESCRIPTOR), error.name);
 	}
 	const code = errorCode(error);
 	switch (error.name) {
@@ -111,6 +135,8 @@ export function describePasskeyError(i18n: I18n, error: unknown, rpId: string | 
 			);
 		case 'NotSupportedError':
 			return withErrorName(i18n._(PASSKEY_NOT_SUPPORTED_DESCRIPTOR), error.name);
+		case 'PasskeyBusyError':
+			return withErrorName(i18n._(PASSKEY_BUSY_DESCRIPTOR), nativeErrorDetail(error));
 		case NATIVE_PASSKEY_ERROR_NAME:
 			return i18n._(PASSKEY_FAILED_DESCRIPTOR, {detail: nativeErrorDetail(error)});
 		default:

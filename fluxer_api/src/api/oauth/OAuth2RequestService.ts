@@ -3,7 +3,14 @@
 import type {ApiContext} from '@app/api/ApiContext';
 import type {SudoVerificationBody} from '@app/api/auth/services/SudoVerificationService';
 import {requireSudoMode} from '@app/api/auth/services/SudoVerificationService';
-import {createApplicationID, createChannelID, createGuildID, createRoleID, type UserID} from '@app/api/BrandedTypes';
+import {
+	createApplicationID,
+	createChannelID,
+	createGuildID,
+	createRoleID,
+	type GuildID,
+	type UserID,
+} from '@app/api/BrandedTypes';
 import type {ChannelService} from '@app/api/channel/services/ChannelService';
 import type {ThreadViewer} from '@app/api/experiment/ChannelThreadsGate';
 import type {GuildService} from '@app/api/guild/services/GuildService';
@@ -21,7 +28,7 @@ import {
 } from '@app/api/oauth/OAuth2Mappers';
 import {filterOAuth2Scopes, isOAuth2Scope, parseOAuth2Scope} from '@app/api/oauth/OAuth2ScopeUtils';
 import type {OAuth2Service} from '@app/api/oauth/OAuth2Service';
-import {ACCESS_TOKEN_TTL_SECONDS} from '@app/api/oauth/OAuth2TokenConstants';
+import {accessTokenTtlSeconds} from '@app/api/oauth/OAuth2TokenConstants';
 import type {ApplicationRepository} from '@app/api/oauth/repositories/ApplicationRepository';
 import type {OAuth2TokenRepository} from '@app/api/oauth/repositories/OAuth2TokenRepository';
 import {parseClientCredentials} from '@app/api/oauth/utils/ParseClientCredentials';
@@ -29,7 +36,7 @@ import {assertAccountNotLimited} from '@app/api/user/AccountLimit';
 import {isSignInRefused} from '@app/api/user/UserHelpers';
 import {mapUserToOAuthResponse, mapUserToPartialResponse} from '@app/api/user/UserMappers';
 import {canAuthorizeBotInvite, normalizeBotInvitePermissions} from '@fluxer/constants/src/BotPermissionUtils';
-import {ALL_PERMISSIONS} from '@fluxer/constants/src/ChannelConstants';
+import {ALL_PERMISSIONS, Permissions} from '@fluxer/constants/src/ChannelConstants';
 import {JoinSourceTypes} from '@fluxer/constants/src/GuildConstants';
 import {THREAD_AWARE_ALL_PERMISSIONS, withImplicitThreadBits} from '@fluxer/constants/src/ThreadPermissionUtils';
 import {InputValidationError} from '@fluxer/errors/src/domains/core/InputValidationError';
@@ -37,6 +44,7 @@ import {InvalidPermissionsIntegerError} from '@fluxer/errors/src/domains/core/In
 import {InvalidPermissionsNegativeError} from '@fluxer/errors/src/domains/core/InvalidPermissionsNegativeError';
 import {InvalidTokenError} from '@fluxer/errors/src/domains/core/InvalidTokenError';
 import {MissingPermissionsError} from '@fluxer/errors/src/domains/core/MissingPermissionsError';
+import {BannedFromGuildError} from '@fluxer/errors/src/domains/guild/BannedFromGuildError';
 import {UnknownGuildMemberError} from '@fluxer/errors/src/domains/guild/UnknownGuildMemberError';
 import {BotAlreadyInGuildError} from '@fluxer/errors/src/domains/oauth/BotAlreadyInGuildError';
 import {BotUserNotFoundError} from '@fluxer/errors/src/domains/oauth/BotUserNotFoundError';
@@ -65,6 +73,7 @@ import type {
 import type {Context} from 'hono';
 
 const COMPAT_VERIFY_KEY_PLACEHOLDER = '0'.repeat(64);
+const BOT_REINVITE_UNBAN_REASON = 'Re-added through bot authorization';
 
 export class OAuth2RequestService {
 	constructor(
@@ -292,11 +301,11 @@ export class OAuth2RequestService {
 							throw err;
 						}
 					}
+					await this.liftBotBanForInviter({guildId, botUserId, inviterId: params.userId, userPermissions});
 					await this.guildService.members.addUserToGuild({
 						userId: botUserId,
 						guildId,
 						skipGuildLimitCheck: true,
-						skipBanCheck: true,
 						skipAccountLimitCheck: true,
 						joinSourceType: JoinSourceTypes.BOT_INVITE,
 						inviterId: params.userId,
@@ -346,6 +355,23 @@ export class OAuth2RequestService {
 		return {redirect_to: redirectTo};
 	}
 
+	private async liftBotBanForInviter(params: {
+		guildId: GuildID;
+		botUserId: UserID;
+		inviterId: UserID;
+		userPermissions: bigint;
+	}): Promise<void> {
+		const {guildId, botUserId, inviterId, userPermissions} = params;
+		if (!(await this.guildService.moderation.isUserBanned({guildId, userId: botUserId}))) return;
+		if ((userPermissions & (Permissions.ADMINISTRATOR | Permissions.BAN_MEMBERS)) === 0n) {
+			throw new BannedFromGuildError();
+		}
+		await this.guildService.moderation.unbanMember(
+			{userId: inviterId, targetId: botUserId, guildId},
+			BOT_REINVITE_UNBAN_REASON,
+		);
+	}
+
 	async getMe(authorizationHeader: string | undefined): Promise<OAuth2MeResponse> {
 		const token = this.extractBearerToken(authorizationHeader ?? '');
 		if (!token) {
@@ -361,16 +387,17 @@ export class OAuth2RequestService {
 				throw new InvalidTokenError();
 			}
 			const scopes = filterOAuth2Scopes(tokenData.scope);
-			const expiresAt = new Date(tokenData.createdAt.getTime() + ACCESS_TOKEN_TTL_SECONDS * 1000);
+			const expiresAt = new Date(tokenData.createdAt.getTime() + accessTokenTtlSeconds(tokenData.applicationId) * 1000);
+			const botUser = await findBotUser(this.apiContext.services.users, application);
+			const bot = botUser ? mapBotProfileToResponse(botUser) : null;
 			const response: OAuth2MeResponse = {
 				application: {
 					id: application.applicationId.toString(),
 					name: application.name,
-					icon: null,
-					description: null,
+					icon: bot?.avatar ?? null,
+					description: bot?.bio ?? null,
 					bot_public: application.botIsPublic,
 					bot_require_code_grant: application.botRequireCodeGrant,
-					flags: 0,
 				},
 				scopes,
 				expires: expiresAt.toISOString(),
@@ -408,7 +435,7 @@ export class OAuth2RequestService {
 			id: application.applicationId.toString(),
 			name: application.name,
 			icon: bot?.avatar ?? null,
-			description: null,
+			description: bot?.bio ?? null,
 			redirect_uris: Array.from(application.oauth2RedirectUris),
 			scopes,
 			bot_public: application.botIsPublic || isOwner,
@@ -508,7 +535,7 @@ export class OAuth2RequestService {
 					id: string;
 					name: string;
 					icon: string | null;
-					description: null;
+					description: string | null;
 					bot_public: boolean;
 				};
 			}
@@ -529,6 +556,7 @@ export class OAuth2RequestService {
 					const nonBotScopes = new Set(filterOAuth2Scopes(token.scope).filter((s) => s !== 'bot'));
 					if (nonBotScopes.size > 0) {
 						const botUser = await findBotUser(this.apiContext.services.users, application);
+						const bot = botUser ? mapBotProfileToResponse(botUser) : null;
 						appMap.set(appIdStr, {
 							applicationId: appIdStr,
 							scopes: nonBotScopes,
@@ -536,8 +564,8 @@ export class OAuth2RequestService {
 							application: {
 								id: application.applicationId.toString(),
 								name: application.name,
-								icon: botUser ? mapUserToPartialResponse(botUser).avatar : null,
-								description: null,
+								icon: bot?.avatar ?? null,
+								description: bot?.bio ?? null,
 								bot_public: application.botIsPublic,
 							},
 						});

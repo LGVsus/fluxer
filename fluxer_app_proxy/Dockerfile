@@ -6,7 +6,6 @@ ARG BUNDLE_LOCAL_ASSETS="true"
 ARG APP_ASSETS_REF=app-assets
 ARG APP_ASSETS_PLATFORM=$BUILDPLATFORM
 
-# ---------- Stage 1: Build the SPA (fluxer_app) ----------
 FROM node:26-trixie-slim AS app-build
 
 ARG BUILD_VERSION
@@ -20,7 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 	curl ca-certificates build-essential clang \
 	&& rm -rf /var/lib/apt/lists/*
 
-ARG RUST_VERSION=1.98.1
+ARG RUST_VERSION=1.100.1
 ENV RUSTUP_HOME=/usr/local/rustup \
 	CARGO_HOME=/usr/local/cargo \
 	PATH=/usr/local/cargo/bin:$PATH
@@ -34,40 +33,43 @@ RUN set -eux; \
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches/ ./patches/
 COPY fluxer_app/package.json ./fluxer_app/
-COPY packages/constants/package.json ./packages/constants/
-COPY packages/date_utils/package.json ./packages/date_utils/
-COPY packages/desktop_ipc/package.json ./packages/desktop_ipc/
-COPY packages/geo_utils/package.json ./packages/geo_utils/
-COPY packages/instance_bootstrap/package.json ./packages/instance_bootstrap/
-COPY packages/limits/package.json ./packages/limits/
-COPY packages/number_utils/package.json ./packages/number_utils/
-COPY packages/record_utils/package.json ./packages/record_utils/
-COPY packages/schema/package.json ./packages/schema/
-COPY packages/snowflake/package.json ./packages/snowflake/
-COPY packages/voice_engine_v2/package.json ./packages/voice_engine_v2/
+COPY fluxer_common/js/fluxer-constants/package.json ./fluxer_common/js/fluxer-constants/
+COPY fluxer_common/js/fluxer-date-utils/package.json ./fluxer_common/js/fluxer-date-utils/
+COPY fluxer_common/js/fluxer-desktop-ipc/package.json ./fluxer_common/js/fluxer-desktop-ipc/
+COPY fluxer_common/js/fluxer-geo-utils/package.json ./fluxer_common/js/fluxer-geo-utils/
+COPY fluxer_common/js/fluxer-instance-bootstrap/package.json ./fluxer_common/js/fluxer-instance-bootstrap/
+COPY fluxer_common/js/fluxer-limits/package.json ./fluxer_common/js/fluxer-limits/
+COPY fluxer_common/js/fluxer-markdown-parser/package.json ./fluxer_common/js/fluxer-markdown-parser/
+COPY fluxer_common/js/fluxer-number-utils/package.json ./fluxer_common/js/fluxer-number-utils/
+COPY fluxer_common/js/fluxer-record-utils/package.json ./fluxer_common/js/fluxer-record-utils/
+COPY fluxer_common/js/fluxer-schema/package.json ./fluxer_common/js/fluxer-schema/
+COPY fluxer_common/js/fluxer-snowflake/package.json ./fluxer_common/js/fluxer-snowflake/
+COPY fluxer_common/js/fluxer-voice-engine-v2/package.json ./fluxer_common/js/fluxer-voice-engine-v2/
 COPY fluxer_app/pkgs/livekit-client/package.json ./fluxer_app/pkgs/livekit-client/
 
 RUN pnpm install --frozen-lockfile --filter fluxer_app...
 
 COPY tsconfigs ./tsconfigs
-COPY packages/constants/ ./packages/constants/
-COPY packages/date_utils/ ./packages/date_utils/
-COPY packages/desktop_ipc/ ./packages/desktop_ipc/
-COPY packages/geo_utils/ ./packages/geo_utils/
-COPY packages/instance_bootstrap/ ./packages/instance_bootstrap/
-COPY packages/limits/ ./packages/limits/
-COPY packages/number_utils/ ./packages/number_utils/
-COPY packages/record_utils/ ./packages/record_utils/
-COPY packages/schema/ ./packages/schema/
-COPY packages/snowflake/ ./packages/snowflake/
-COPY packages/voice_engine_v2/ ./packages/voice_engine_v2/
-COPY packages/fonts/css/ ./packages/fonts/css/
-COPY packages/fonts/files/ ./packages/fonts/files/
-COPY packages/fonts/NOTICE.md packages/fonts/LICENSE-IBM-PLEX.txt packages/fonts/LICENSE-NOTO-SANS-BENGALI.txt ./packages/fonts/
-COPY packages/markdown_parser/rust/Cargo.toml ./packages/markdown_parser/rust/
-COPY packages/markdown_parser/rust/.cargo/ ./packages/markdown_parser/rust/.cargo/
-COPY packages/markdown_parser/rust/benches/parser.rs ./packages/markdown_parser/rust/benches/
-COPY packages/markdown_parser/rust/src/ ./packages/markdown_parser/rust/src/
+COPY fluxer_common/js/fluxer-constants/ ./fluxer_common/js/fluxer-constants/
+COPY fluxer_common/js/fluxer-date-utils/ ./fluxer_common/js/fluxer-date-utils/
+COPY fluxer_common/js/fluxer-desktop-ipc/ ./fluxer_common/js/fluxer-desktop-ipc/
+COPY fluxer_common/js/fluxer-geo-utils/ ./fluxer_common/js/fluxer-geo-utils/
+COPY fluxer_common/js/fluxer-instance-bootstrap/ ./fluxer_common/js/fluxer-instance-bootstrap/
+COPY fluxer_common/js/fluxer-limits/ ./fluxer_common/js/fluxer-limits/
+COPY fluxer_common/js/fluxer-markdown-parser/package.json fluxer_common/js/fluxer-markdown-parser/tsconfig.json ./fluxer_common/js/fluxer-markdown-parser/
+COPY fluxer_common/js/fluxer-markdown-parser/ts/ ./fluxer_common/js/fluxer-markdown-parser/ts/
+COPY fluxer_common/js/fluxer-number-utils/ ./fluxer_common/js/fluxer-number-utils/
+COPY fluxer_common/js/fluxer-record-utils/ ./fluxer_common/js/fluxer-record-utils/
+COPY fluxer_common/js/fluxer-schema/ ./fluxer_common/js/fluxer-schema/
+COPY fluxer_common/js/fluxer-snowflake/ ./fluxer_common/js/fluxer-snowflake/
+COPY fluxer_common/js/fluxer-voice-engine-v2/ ./fluxer_common/js/fluxer-voice-engine-v2/
+COPY fluxer_common/js/fluxer-fonts/css/ ./fluxer_common/js/fluxer-fonts/css/
+COPY fluxer_common/js/fluxer-fonts/files/ ./fluxer_common/js/fluxer-fonts/files/
+COPY fluxer_common/js/fluxer-fonts/NOTICE.md fluxer_common/js/fluxer-fonts/LICENSE-IBM-PLEX.txt fluxer_common/js/fluxer-fonts/LICENSE-NOTO-SANS-BENGALI.txt ./fluxer_common/js/fluxer-fonts/
+COPY fluxer_common/js/fluxer-markdown-parser/rust/Cargo.toml ./fluxer_common/js/fluxer-markdown-parser/rust/
+COPY fluxer_common/js/fluxer-markdown-parser/rust/.cargo/ ./fluxer_common/js/fluxer-markdown-parser/rust/.cargo/
+COPY fluxer_common/js/fluxer-markdown-parser/rust/benches/parser.rs ./fluxer_common/js/fluxer-markdown-parser/rust/benches/
+COPY fluxer_common/js/fluxer-markdown-parser/rust/src/ ./fluxer_common/js/fluxer-markdown-parser/rust/src/
 COPY tools/ci/ ./tools/ci/
 COPY fluxer_app/index.html fluxer_app/lingui.config.js fluxer_app/package.json fluxer_app/postcss.config.js fluxer_app/rspack.config.mjs fluxer_app/tsconfig.base.json fluxer_app/tsconfig.json ./fluxer_app/
 COPY fluxer_app/inline_scripts/ ./fluxer_app/inline_scripts/
@@ -79,7 +81,7 @@ RUN printf '%s\n' \
 	'members = [' \
 	'    "fluxer_app/rust/libfluxcore",' \
 	'    "fluxer_app/rust/libfluxwebp",' \
-	'    "packages/markdown_parser/rust",' \
+	'    "fluxer_common/js/fluxer-markdown-parser/rust",' \
 	']' \
 	'exclude = [' \
 	'    "tools/ci",' \
@@ -105,12 +107,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 	--mount=type=cache,target=/usr/local/cargo/git \
 	cd fluxer_app && pnpm build
 
-# ---------- Stage 2: The one canonical asset tree every architecture serves ----------
-# Stage for CI to extract the full dist (docker bake app-dist target)
-FROM alpine:3.24 AS app-dist
+FROM alpine:3.25 AS app-dist
 COPY --from=app-build /usr/src/app/fluxer_app/dist /dist
 
-FROM alpine:3.24 AS app-assets
+FROM alpine:3.25 AS app-assets
 ARG BUNDLE_LOCAL_ASSETS=true
 ARG PUBLIC_ASSET_BASE_URL=""
 COPY fluxer_app_proxy/scripts/precompress_assets.sh /usr/local/bin/precompress_assets.sh
@@ -133,21 +133,20 @@ RUN --mount=type=bind,from=app-dist,source=/dist,target=/dist \
 
 FROM --platform=${APP_ASSETS_PLATFORM} ${APP_ASSETS_REF} AS app-static
 
-# ---------- Stage 3: Build the Rust proxy binary ----------
-FROM rust:1.98.1-trixie@sha256:a8a5f0a1e5fe7dfe1d352591e4a1c7dd2c08fd70475cae872cf3458ba0df0546 AS rust-builder
+FROM rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS rust-builder
 
 
 WORKDIR /usr/src/app
 
 COPY Cargo.lock ./
-COPY fluxer_common/ fluxer_common/
+COPY fluxer_common/rs/fluxer-common/ fluxer_common/rs/fluxer-common/
 COPY fluxer_app_proxy/ fluxer_app_proxy/
 
 RUN printf '%s\n' \
 	'[workspace]' \
 	'members = [' \
 	'    "fluxer_app_proxy",' \
-	'    "fluxer_common",' \
+	'    "fluxer_common/rs/fluxer-common",' \
 	']' \
 	'resolver = "2"' \
 	'' \
@@ -164,7 +163,6 @@ RUN printf '%s\n' \
 RUN cargo build --release -p fluxer_app_proxy \
 	&& cp target/release/fluxer_app_proxy /usr/local/bin/fluxer-app-proxy
 
-# ---------- Stage 4: Runtime ----------
 FROM debian:trixie-slim
 
 ARG BUILD_VERSION=""

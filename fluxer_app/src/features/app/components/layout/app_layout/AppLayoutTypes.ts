@@ -19,15 +19,13 @@ export const NagbarType = {
 	LEGACY_PRICE_OPT_IN: 'legacy-price-opt-in',
 	GIFT_INVENTORY: 'gift-inventory',
 	DESKTOP_DOWNLOAD: 'desktop-download',
-	ANDROID_APP: 'android-app',
-	GUILD_MEMBERSHIP_CTA: 'guild-membership-cta',
+	MOBILE_APP: 'mobile-app',
 	VISIONARY_MFA: 'visionary-mfa',
 	VOICE_SESSION_RESTORE: 'voice-session-restore',
 	TERMS_ACCEPTANCE: 'terms-acceptance',
 	SOFTWARE_ENCODER: 'software-encoder',
 	STREAMER_MODE: 'streamer-mode',
 	DOMAIN_MOVED: 'domain-moved',
-	WINDOWS_FONT: 'windows-font',
 	CUSTOM_CSS_OFF: 'custom-css-off',
 } as const;
 
@@ -61,14 +59,12 @@ export interface NagbarConditions {
 	canShowLegacyPriceOptIn: boolean;
 	canShowGiftInventory: boolean;
 	canShowDesktopDownload: boolean;
-	canShowAndroidApp: boolean;
-	canShowGuildMembershipCta: boolean;
+	canShowMobileApp: boolean;
 	canShowVisionaryMfa: boolean;
 	canShowVoiceSessionRestore: boolean;
 	needsTermsAcceptance: boolean;
 	canShowSoftwareEncoder: boolean;
 	canShowStreamerMode: boolean;
 	canShowDomainMoved: boolean;
-	canShowWindowsFont: boolean;
 	canShowCustomCssOff: boolean;
 }

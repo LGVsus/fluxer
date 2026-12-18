@@ -63,8 +63,6 @@ function focusEditingInput(request: EditingFocusRequest): boolean | null {
 	}
 	if (request.enterKeyboardMode === true) {
 		KeyboardMode.enterKeyboardMode(true);
-	} else {
-		KeyboardMode.exitKeyboardMode();
 	}
 	if (request.composer != null) {
 		request.composer.focus();
@@ -240,7 +238,6 @@ export const EditingMessageInput = observer(
 						/>
 					),
 					position: 'top-end',
-					animationType: 'none',
 					offsetCrossAxis: 16,
 					onOpen: () => setExpressionPickerOpen(true),
 					onClose: () => setExpressionPickerOpen(false),

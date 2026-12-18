@@ -23,6 +23,7 @@ const DLQ_RETRY_DELAY_MS = 250;
 const MIN_ACK_HEARTBEAT_MS = 1000;
 const MAX_ACK_WAIT_MS = 2 * 2_147_483_647;
 const RESUBSCRIBE_DELAY_MS = 5000;
+const UNKNOWN_TASK_RETRY_DELAY_MS = 120_000;
 const RETIRED_TASK_REASON = 'task type retired';
 
 interface WorkerRunnerConsumer {
@@ -47,6 +48,7 @@ interface WorkerRunnerQueue {
 		originalPayload: Record<string, unknown>,
 		meta: WorkerDeadLetterMetadata,
 	): Promise<void>;
+	eraseMessage(seq: number): Promise<void>;
 }
 
 interface WorkerRunnerOptions {
@@ -60,6 +62,7 @@ interface WorkerRunnerOptions {
 	concurrency?: number;
 	maxDeliver?: number;
 	ackWaitMs?: number;
+	eraseHandledMessages?: boolean;
 	heartbeat?: WorkerHeartbeat;
 }
 
@@ -73,6 +76,7 @@ export class WorkerRunner {
 	private readonly concurrency: number;
 	private readonly maxDeliver: number;
 	private readonly ackWaitMs: number;
+	private readonly eraseHandledMessages: boolean;
 	private readonly workerService: IWorkerService;
 	private readonly ledger: JobLedgerRepository;
 	private readonly heartbeat: WorkerHeartbeat | null;
@@ -110,6 +114,7 @@ export class WorkerRunner {
 				`Worker ackWaitMs must be a safe integer between ${MIN_ACK_HEARTBEAT_MS * 2} and ${MAX_ACK_WAIT_MS}`,
 			);
 		}
+		this.eraseHandledMessages = options.eraseHandledMessages ?? false;
 		this.workerService = getWorkerService();
 		this.ledger = options.ledger;
 		this.heartbeat = options.heartbeat ?? null;
@@ -343,6 +348,14 @@ export class WorkerRunner {
 			return false;
 		}
 		if (!task) {
+			if (msg.info.deliveryCount < this.maxDeliver) {
+				Logger.warn(
+					{taskType, seq: msg.seq, deliveryCount: msg.info.deliveryCount},
+					'Unknown task type, handing the job back for a newer worker',
+				);
+				msg.nak(UNKNOWN_TASK_RETRY_DELAY_MS);
+				return false;
+			}
 			Logger.error({taskType, seq: msg.seq}, 'Unknown task type, terminating message');
 			msg.term(`unknown task type: ${taskType}`);
 			return false;
@@ -441,6 +454,9 @@ export class WorkerRunner {
 					Logger.warn({err, jobId: ledgerJobId.toString()}, 'Ledger markSucceeded failed');
 				}
 			}
+			if (this.eraseHandledMessages) {
+				await this.eraseHandledMessage(taskType, msg);
+			}
 			msg.ack();
 			return true;
 		} catch (error) {
@@ -507,6 +523,14 @@ export class WorkerRunner {
 				msg.nak(5000);
 			}
 			return false;
+		}
+	}
+
+	private async eraseHandledMessage(taskType: string, msg: JsMsg): Promise<void> {
+		try {
+			await this.queue.eraseMessage(msg.seq);
+		} catch (err) {
+			Logger.warn({taskType, seq: msg.seq, err}, 'Could not erase a handled job from the stream');
 		}
 	}
 

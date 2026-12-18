@@ -17,6 +17,7 @@ import fluxer_gateway/guild/presence/rows
 import fluxer_gateway/guild/sessions as table
 import fluxer_gateway/guild/sessions/entry.{type Entry}
 import fluxer_gateway/guild/sessions/guild_create
+import fluxer_gateway/guild/sessions/member_lookup
 import fluxer_gateway/guild/sessions/passive_sync
 import fluxer_gateway/guild/sessions/presence as session_presence
 import fluxer_gateway/guild/state.{type GuildState} as guild_state
@@ -92,7 +93,7 @@ fn rejoin(
 ) -> GuildState {
   case guild_state.member(state, request.session.user) {
     None -> {
-      process.send(reply, NotMember(request.attempt))
+      not_member(state, request, reply)
       remove(state, found)
     }
     Some(_) -> {
@@ -186,10 +187,21 @@ fn admit(
       state
     }
     False, None -> {
-      process.send(reply, NotMember(request.attempt))
+      not_member(state, request, reply)
       state
     }
     False, Some(_) -> register(state, request, reply, pid)
+  }
+}
+
+fn not_member(
+  state: GuildState,
+  request: JoinRequest,
+  reply: Subject(JoinReply),
+) -> Nil {
+  case member_lookup.start(state, request, reply) {
+    True -> Nil
+    False -> process.send(reply, NotMember(request.attempt))
   }
 }
 
@@ -235,6 +247,7 @@ fn add_session(
   let key = id.user_id_to_int(user)
   let state =
     visitors.remove_session(state, session.session_id_to_string(ref.id))
+    |> guild_state.drop_sync_nonce(session.session_id_to_string(ref.id))
   let created =
     entry.new(
       ref:,
@@ -336,8 +349,11 @@ pub fn leave_owned(
 }
 
 pub fn remove_user(state: GuildState, user: Int) -> GuildState {
-  table.entries(guild_state.sessions(state))
-  |> list.filter(fn(found) { entry.user_int(found) == user })
+  let sessions = guild_state.sessions(state)
+  table.keys_of(sessions, user)
+  |> list.filter_map(fn(key) {
+    table.get_key(sessions, key) |> option.to_result(Nil)
+  })
   |> list.fold(state, remove)
 }
 
@@ -360,6 +376,7 @@ fn remove(state: GuildState, found: Entry) -> GuildState {
   let sessions = table.track_connected(sessions, key, -1)
   let state =
     guild_state.set_sessions(state, sessions)
+    |> guild_state.drop_sync_nonce(entry.key(found))
     |> guild_threads.session_left(entry.key(found))
   case
     member_list.unsubscribe(guild_state.member_list(state), entry.id(found))

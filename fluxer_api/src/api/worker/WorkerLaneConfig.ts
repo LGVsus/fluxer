@@ -10,33 +10,38 @@ interface LaneSettings {
 	readonly maxAckPending: number;
 	readonly ackWaitMs: number;
 	readonly maxDeliver: number;
+	readonly eraseHandledMessages: boolean;
 }
 
 const LANE_CONFIG = {
 	realtime: {
 		consumerName: 'workers_realtime',
-		tasks: ['handleMentions', 'handleMentionChunk'] as const,
+		tasks: ['handleMentions', 'handleMentionChunk', 'mentionFanoutSnapshot'] as const,
 		retiredTasks: [],
 		concurrency: 10,
 		maxAckPending: 50,
 		ackWaitMs: 15000,
 		maxDeliver: 3,
+		eraseHandledMessages: false,
 	},
 	unfurl: {
 		consumerName: 'workers_unfurl',
-		tasks: ['extractEmbeds'] as const,
+		tasks: ['extractEmbeds', 'favoritesResolveItem'] as const,
 		retiredTasks: [],
 		concurrency: 20,
 		maxAckPending: 200,
 		ackWaitMs: 30000,
 		maxDeliver: 3,
+		eraseHandledMessages: false,
 	},
 	lifecycle: {
 		consumerName: 'workers_lifecycle',
 		tasks: [
 			'processStripeWebhook',
+			'relayBillingEvent',
 			'sendBillingEmail',
 			'closePaymentDisputeAccounts',
+			'deleteExtensionUserData',
 			'sendSystemDm',
 			'notifyRegistrationApprovers',
 			'userProcessPendingDeletion',
@@ -47,17 +52,13 @@ const LANE_CONFIG = {
 			'countBulkMessageDeletionTargets',
 			'bulkDeleteUserMessages',
 			'deleteUserMessagesInGuildByTime',
+			'deleteUserMessagesInScope',
 			'messageShred',
 			'harvestGuildData',
 			'harvestUserData',
 			'batchGuildAuditLogMessageDeletes',
 			'reconcileUserPayments',
 			'syncStripeCustomerEmail',
-			'sendOperatorPassWithdrawalReceipt',
-			'recordOperatorPassDelivery',
-			'processAppStoreNotification',
-			'processGooglePlayNotification',
-			'refreshStorePurchase',
 			'bulkUpdateUserFlags',
 			'bulkScheduleUserDeletion',
 			'bulkUpdateGuildFeatures',
@@ -65,27 +66,44 @@ const LANE_CONFIG = {
 			'joinSingleCommunityMembers',
 			'bulkBanFileShas',
 			'bulkDeleteMessagesForUsers',
-			'drainActivitySpool',
+			'drainProductEventSpool',
+			'syncStageRelays',
 			'liftExpiredGuildInvitePauses',
 			'endExpiredPlannedJoinWaves',
-			'restatePlannedJoinWaves',
 			'endGuildVisitsForCode',
 			'pruneGuildVisits',
 			'endUnassignedGuildVisits',
+			'favoritesApplyGifSync',
+			'favoritesBackfillUser',
+			'favoritesCheckSources',
+			'favoritesGifMirror',
+			'favoritesSourcesGone',
+			'savedMessageIndex',
 		] as const,
-		retiredTasks: ['sendScheduledMessage', 'finalizeNcmecAttachmentReport'],
+		retiredTasks: [
+			'sendScheduledMessage',
+			'finalizeNcmecAttachmentReport',
+			'processAppStoreNotification',
+			'processGooglePlayNotification',
+			'refreshStorePurchase',
+			'sendOperatorPassWithdrawalReceipt',
+			'recordOperatorPassDelivery',
+			'drainActivitySpool',
+			'restatePlannedJoinWaves',
+		],
 		concurrency: 8,
 		maxAckPending: 50,
 		ackWaitMs: 60000,
 		maxDeliver: 25,
+		eraseHandledMessages: false,
 	},
 	batch: {
 		consumerName: 'workers_batch',
 		tasks: [
 			'expireAttachments',
 			'reconcileAttachmentDecay',
+			'backfillFavoriteCopyDecay',
 			'expireReportSnapshots',
-			'clearAuthenticatedReporterEmails',
 			'expireStaleJobs',
 			'deliverFederationOutbox',
 			'reconcileFederationInbox',
@@ -99,9 +117,6 @@ const LANE_CONFIG = {
 			'processInactivityDeletions',
 			'processPendingBulkMessageDeletions',
 			'processPremiumStateReconciliationQueue',
-			'processStorePurchaseRefreshQueue',
-			'pollGooglePlayVoidedPurchases',
-			'pollAppStoreNotificationHistory',
 			'prunePostgresKvTtl',
 			'sweepFilesystemStorage',
 			'sweepVoiceParticipants',
@@ -110,35 +125,49 @@ const LANE_CONFIG = {
 			'archiveInactiveThreads',
 			'repairThreadIndexes',
 			'deleteChannelThreads',
+			'purgeChannelMessages',
+			'dropDeletedReplyPings',
 			'removeThreadMembershipsForGuildMember',
 			'syncThreadSearchDocument',
 			'backfillThreadSearch',
-			'backfillPasskeyTrait',
-			'backfillFavoriteMemeNsfw',
-			'backfillUserAclIndex',
-			'backfillDeletedUsers',
-			'backfillHiddenProfileBadges',
+			'backfillSendPolls',
 			'syncDiscoveryIndex',
-			'syncUrlBlocklists',
 			'syncFileShaBlocklists',
 			'flushUserActivityBuffer',
+			'scanBillingNotices',
+			'mentionGuildRunner',
+			'mentionFanoutReaper',
+			'finalizePoll',
+			'removeOpenPollVotes',
+			'scanPollExpiries',
+			'favoritesBackfillSweep',
+			'favoritesReindexUser',
+			'savedMessagesBackfillSweep',
+		] as const,
+		retiredTasks: [
+			'operatorPassWallAutoApprove',
+			'operatorPassSaleBroadcast',
+			'operatorPassVisionaryNotice',
+			'processStorePurchaseRefreshQueue',
+			'pollGooglePlayVoidedPurchases',
+			'pollAppStoreNotificationHistory',
 			'operatorPassWaitlistCleanup',
 			'operatorPassRemovalExpiry',
 			'operatorPassOfferCompletion',
 			'operatorPassWallRetention',
-			'scanBillingNotices',
-			'importLegacyBillingDocuments',
 			'operatorPassConsentRetention',
 			'operatorPassFulfilmentSweep',
 			'operatorPassLabsVisionaryRoleSync',
 			'operatorPassLabsGreeting',
 			'operatorPassLabsDelivery',
-		] as const,
-		retiredTasks: ['operatorPassWallAutoApprove', 'operatorPassSaleBroadcast', 'operatorPassVisionaryNotice'],
+			'syncUrlBlocklists',
+			'backfillStageRequestToSpeak',
+		],
 		concurrency: 12,
 		maxAckPending: 100,
 		ackWaitMs: 120000,
 		maxDeliver: 25,
+		eraseHandledMessages: false,
 	},
 	crosspost: {
 		consumerName: 'workers_crosspost',
@@ -154,6 +183,17 @@ const LANE_CONFIG = {
 		maxAckPending: 64,
 		ackWaitMs: 60000,
 		maxDeliver: 25,
+		eraseHandledMessages: false,
+	},
+	email: {
+		consumerName: 'workers_email',
+		tasks: ['sendEmail'] as const,
+		retiredTasks: [],
+		concurrency: 10,
+		maxAckPending: 250000,
+		ackWaitMs: 30000,
+		maxDeliver: 10,
+		eraseHandledMessages: true,
 	},
 } satisfies Record<APIWorkerLaneName, LaneSettings>;
 
@@ -168,6 +208,7 @@ interface WorkerLaneDefinition {
 	maxAckPending: number;
 	ackWaitMs: number;
 	maxDeliver: number;
+	eraseHandledMessages: boolean;
 }
 
 interface WorkerLaneRuntimeConfig {
@@ -199,6 +240,7 @@ function makeLane(name: APIWorkerLaneName): WorkerLaneDefinition {
 		maxAckPending: config.maxAckPending,
 		ackWaitMs: config.ackWaitMs,
 		maxDeliver: config.maxDeliver,
+		eraseHandledMessages: config.eraseHandledMessages,
 	};
 }
 
@@ -208,6 +250,7 @@ const WORKER_LANES: ReadonlyArray<WorkerLaneDefinition> = [
 	makeLane('lifecycle'),
 	makeLane('batch'),
 	makeLane('crosspost'),
+	makeLane('email'),
 ];
 const WORKER_LANE_MAP = buildWorkerLaneMap();
 const WORKER_LANE_NAMES = Object.freeze(WORKER_LANES.map((lane) => lane.name));
@@ -250,6 +293,7 @@ function resolveSingleTaskLane(taskName: WorkerTaskName | undefined): WorkerLane
 		maxAckPending: parentLane.maxAckPending,
 		ackWaitMs: parentLane.ackWaitMs,
 		maxDeliver: parentLane.maxDeliver,
+		eraseHandledMessages: parentLane.eraseHandledMessages,
 	};
 }
 
@@ -336,4 +380,4 @@ export function findLaneForTask(taskName: string): APIWorkerLaneName | null {
 }
 
 export type {WorkerLaneDefinition};
-export {resolveCronSchedulerEnabled, resolveWorkerLanes, validateLaneCompleteness, WORKER_LANES};
+export {resolveCronSchedulerEnabled, resolveWorkerLanes, validateLaneCompleteness};

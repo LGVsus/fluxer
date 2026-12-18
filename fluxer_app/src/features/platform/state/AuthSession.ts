@@ -5,6 +5,7 @@ import type {RuntimeConfigSnapshot} from '@app/features/app/state/RuntimeConfig'
 import type {AccountPresenceIntent, UserData} from '@app/features/auth/state/AccountStorageContract';
 import {getAccountKey} from '@app/features/auth/state/AccountStorageKey';
 import {clearBootState} from '@app/features/boot_state/BootStateBridge';
+import {recordCrashBreadcrumb} from '@app/features/platform/crash_reports/Breadcrumbs';
 import type {AccountScopedWorkSuspension} from '@app/features/platform/state/AccountScopedWork';
 import {AuthSessionAccountCatalog} from '@app/features/platform/state/auth_session/AuthSessionAccountCatalog';
 import {
@@ -55,8 +56,6 @@ import {HttpStatus} from '@fluxer/constants/src/HttpConstants';
 import type {UserPrivate} from '@fluxer/schema/src/domains/user/UserResponseSchemas';
 import {actionBound, makeAutoObservable} from 'mobx';
 
-export {AccountInstanceMismatchError} from '@app/features/platform/state/auth_session/AuthSessionAccountCatalog';
-export {AuthSessionRuntimeUnavailableError} from '@app/features/platform/state/auth_session/AuthSessionCheckpoint';
 export type {AuthSessionDependencies} from '@app/features/platform/state/auth_session/AuthSessionDependencies';
 export type {
 	AuthSessionLoginRequest,
@@ -64,7 +63,6 @@ export type {
 	AuthSessionValidatedSwitchOptions,
 } from '@app/features/platform/state/auth_session/AuthSessionLifecycle';
 export {SessionExpiredError} from '@app/features/platform/state/auth_session/AuthSessionLifecycle';
-export {DesktopAccountAuthorityError} from '@app/features/platform/state/auth_session/SessionCredentialMirror';
 export {type Account, SessionState};
 
 const logger = new Logger('SessionManager');
@@ -619,6 +617,7 @@ export class AuthSessionManager {
 	}
 
 	async switchAccount(accountKey: string, options: AuthSessionSwitchOptions = {}): Promise<void> {
+		recordCrashBreadcrumb('account', 'switched');
 		await this.initialize();
 		await this.prepareStoredAccount(accountKey);
 		await this.lifecycle.switchAccount(accountKey, options);

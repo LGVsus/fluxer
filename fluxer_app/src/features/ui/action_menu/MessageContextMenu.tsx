@@ -10,8 +10,11 @@ import {
 	useReactionMenuImagePreload,
 } from '@app/features/channel/components/QuickReactionsRow';
 import type {Channel} from '@app/features/channel/models/Channel';
-import EmojiPicker from '@app/features/emoji/state/EmojiPicker';
 import type {FlatEmoji} from '@app/features/emoji/types/EmojiTypes';
+import {FavoriteToggleMenuItem} from '@app/features/favorites/components/FavoriteItemMenu';
+import FavoritesRollout from '@app/features/favorites/state/FavoritesRollout';
+import {autoFavoriteName} from '@app/features/favorites/utils/FavoriteAutofill';
+import {embedFavoriteTarget} from '@app/features/favorites/utils/FavoriteTargets';
 import {
 	COPY_LINK_DESCRIPTOR,
 	COPY_TEXT_DESCRIPTOR,
@@ -120,6 +123,7 @@ interface MessageContextMenuProps {
 	attachmentExtraContent?: React.ReactNode;
 	inlineMediaItems?: React.ReactNode;
 	inlineStickerOrEmojiItems?: React.ReactNode;
+	stickerFavorite?: {url: string; name: string} | null;
 	hideReply?: boolean;
 }
 
@@ -307,6 +311,7 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = observer(
 		attachmentExtraContent,
 		inlineMediaItems,
 		inlineStickerOrEmojiItems,
+		stickerFavorite,
 		hideReply,
 	}) => {
 		const {i18n} = useLingui();
@@ -441,7 +446,6 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = observer(
 		useReactionMenuImagePreload(quickReactionEmojis, submenuReactionEmojis);
 		const handleQuickReact = useCallback(
 			(emoji: FlatEmoji) => {
-				EmojiPicker.trackEmoji(emoji);
 				handlers.handleEmojiSelect(emoji);
 				closeMenu();
 			},
@@ -462,6 +466,29 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = observer(
 		const renderDataMenuItem = useCallback(
 			(menuItem: MenuItemType | undefined, key?: React.Key, labelOverride?: string) => {
 				if (!menuItem) return null;
+				if (menuItem.disabled && menuItem.subtext) {
+					return (
+						<Tooltip
+							key={key ?? menuItem.id ?? menuItem.label}
+							text={menuItem.subtext}
+							maxWidth="xl"
+							data-flx="ui.action-menu.message-context-menu.render-data-menu-item.tooltip"
+						>
+							<div data-flx="ui.action-menu.message-context-menu.render-data-menu-item.div">
+								<MenuItem
+									icon={menuItem.icon}
+									onClick={menuItem.onClick}
+									disabled={true}
+									shortcut={menuItem.shortcut}
+									closeOnSelect={false}
+									data-flx="ui.action-menu.message-context-menu.render-data-menu-item.menu-item.disabled"
+								>
+									{labelOverride ?? menuItem.label}
+								</MenuItem>
+							</div>
+						</Tooltip>
+					);
+				}
 				return (
 					<MenuItem
 						key={key ?? menuItem.id ?? menuItem.label}
@@ -503,6 +530,7 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = observer(
 		const viewReactionsItem = itemById.get(ids.viewReactions);
 		const removeAllReactionsItem = itemById.get(ids.removeAllReactions);
 		const editItem = itemById.get(ids.edit);
+		const endPollItem = itemById.get(ids.endPoll);
 		const replyItem = itemById.get(ids.reply);
 		const forwardItem = itemById.get(ids.forward);
 		const createThreadItem = itemById.get(ids.createThread);
@@ -589,10 +617,11 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = observer(
 			);
 		};
 		const renderInteractionGroup = () => {
-			if (!editItem && !replyItem && !forwardItem && !createThreadItem && !crosspostItem) return null;
+			if (!editItem && !endPollItem && !replyItem && !forwardItem && !createThreadItem && !crosspostItem) return null;
 			return (
 				<MenuGroup data-flx="ui.action-menu.message-context-menu.render-interaction-group.menu-group">
 					{editItem && renderDataMenuItem(editItem, 'edit')}
+					{endPollItem && renderDataMenuItem(endPollItem, 'end-poll')}
 					{replyItem && renderDataMenuItem(replyItem, 'reply')}
 					{forwardItem && renderDataMenuItem(forwardItem, 'forward')}
 					{createThreadItem && renderDataMenuItem(createThreadItem, 'create-thread')}
@@ -729,6 +758,38 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = observer(
 		const renderMediaInlineGroups = () => {
 			if (!inlineMediaItems && !mediaHandlers) return null;
 			const moreActions = renderMoreMediaActionsSubmenu();
+			if (FavoritesRollout.enabled) {
+				return (
+					<MenuGroup data-flx="ui.action-menu.message-context-menu.render-media-inline-groups.media-group">
+						{inlineMediaItems}
+						{mediaHandlers && (
+							<>
+								<MenuItem
+									icon={
+										<CopyLinkIcon size={20} data-flx="ui.action-menu.message-context-menu.media-group.copy-link-icon" />
+									}
+									onClick={() => {
+										void mediaHandlers.handleCopyLink();
+									}}
+									data-flx="ui.action-menu.message-context-menu.media-group.copy-link"
+								>
+									{mediaHandlers.copyLinkLabel}
+								</MenuItem>
+								<MenuItem
+									icon={
+										<OpenLinkIcon size={20} data-flx="ui.action-menu.message-context-menu.media-group.open-link-icon" />
+									}
+									onClick={mediaHandlers.handleOpenLink}
+									data-flx="ui.action-menu.message-context-menu.media-group.open-link"
+								>
+									{mediaHandlers.openLinkLabel}
+								</MenuItem>
+								{moreActions}
+							</>
+						)}
+					</MenuGroup>
+				);
+			}
 			return (
 				<>
 					{inlineMediaItems && (
@@ -760,8 +821,33 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = observer(
 		};
 		const renderEmbeddedLinkGroup = () => {
 			if (excludeMediaActions || !linkUrl) return null;
+			const linkEmbed = message.embeds.find((embed) => embed.url === linkUrl);
+			const linkTarget = FavoritesRollout.enabled
+				? embedFavoriteTarget({
+						channelId: message.channelId,
+						messageId: message.id,
+						kind: 'link',
+						kindHint: 'link',
+						url: linkUrl,
+						proxyUrl: linkEmbed?.thumbnail?.proxy_url ?? linkEmbed?.image?.proxy_url ?? undefined,
+						...autoFavoriteName(i18n, {
+							kind: 'link',
+							embedTitle: linkEmbed?.title,
+							authorName: message.author?.displayName ?? null,
+						}),
+						isGifv: false,
+						altText: linkEmbed?.description ? linkEmbed.description.slice(0, 500) : null,
+					})
+				: null;
 			return (
 				<MenuGroup data-flx="ui.action-menu.message-context-menu.render-embedded-link-group.menu-group">
+					{linkTarget && (
+						<FavoriteToggleMenuItem
+							target={linkTarget}
+							onClose={onClose}
+							data-flx="ui.action-menu.message-context-menu.render-embedded-link-group.favorite"
+						/>
+					)}
 					<MenuItem
 						icon={
 							<OpenLinkIcon
@@ -792,6 +878,30 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = observer(
 		return (
 			<>
 				{!hasSelectionGroup && renderReactionsHeader()}
+				{FavoritesRollout.enabled && renderMediaInlineGroups()}
+				{FavoritesRollout.enabled && inlineStickerOrEmojiItems && (
+					<>
+						{stickerFavorite && (
+							<MenuGroup data-flx="ui.action-menu.message-context-menu.sticker-favorite-group">
+								<FavoriteToggleMenuItem
+									target={embedFavoriteTarget({
+										channelId: message.channelId,
+										messageId: message.id,
+										kind: 'sticker',
+										kindHint: 'sticker',
+										url: stickerFavorite.url,
+										name: stickerFavorite.name,
+										isGifv: false,
+										contentType: 'image/webp',
+									})}
+									onClose={onClose}
+									data-flx="ui.action-menu.message-context-menu.sticker-favorite"
+								/>
+							</MenuGroup>
+						)}
+						{inlineStickerOrEmojiItems}
+					</>
+				)}
 				{hasSelectionGroup && (
 					<MenuGroup data-flx="ui.action-menu.message-context-menu.menu-group--2">
 						<MenuItem
@@ -819,11 +929,11 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = observer(
 					/>
 				)}
 				{renderInteractionGroup()}
-				{renderMediaInlineGroups()}
+				{!FavoritesRollout.enabled && renderMediaInlineGroups()}
 				{renderEmbeddedLinkGroup()}
 				{renderUtilityGroup()}
 				{renderDangerGroup()}
-				{inlineStickerOrEmojiItems}
+				{!FavoritesRollout.enabled && inlineStickerOrEmojiItems}
 				{renderIdGroup()}
 			</>
 		);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {Config} from '@app/api/Config';
-import {mapGuildFeatures} from '@app/api/guild/GuildFeatureUtils';
+import {mapClientGuildFeatures} from '@app/api/guild/GuildFeatureUtils';
 import {
 	stripGuildBannerForFeatures,
 	stripGuildIconForFeatures,
@@ -14,9 +14,12 @@ import type {GuildBan} from '@app/api/models/GuildBan';
 import type {GuildEmoji} from '@app/api/models/GuildEmoji';
 import type {GuildMember} from '@app/api/models/GuildMember';
 import type {GuildRole} from '@app/api/models/GuildRole';
+import type {GuildSelfAssignableRoleSection} from '@app/api/models/GuildSelfAssignableRoleSection';
 import type {GuildSticker} from '@app/api/models/GuildSticker';
 import {hiddenGuildMember, isHiddenPartial} from '@app/api/user/ProfileVisibility';
 import {getEffectiveGuildMfaLevel} from '@fluxer/constants/src/GuildConstants';
+import {STAGE_LIMITS} from '@fluxer/constants/src/StageConstants';
+import {toLegacyMentionFlags} from '@fluxer/constants/src/UserConstants';
 import type {
 	GuildEmojiResponse,
 	GuildEmojiWithUserResponse,
@@ -24,7 +27,11 @@ import type {
 	GuildStickerWithUserResponse,
 } from '@fluxer/schema/src/domains/guild/GuildEmojiSchemas';
 import type {GuildBanResponse, GuildMemberResponse} from '@fluxer/schema/src/domains/guild/GuildMemberSchemas';
-import type {GuildPartialResponse, GuildResponse} from '@fluxer/schema/src/domains/guild/GuildResponseSchemas';
+import type {
+	GuildPartialResponse,
+	GuildResponse,
+	GuildSelfAssignableRoleSectionResponse,
+} from '@fluxer/schema/src/domains/guild/GuildResponseSchemas';
 import type {GuildRoleResponse} from '@fluxer/schema/src/domains/guild/GuildRoleSchemas';
 import type {UserPartialResponse} from '@fluxer/schema/src/domains/user/UserResponseSchemas';
 
@@ -48,7 +55,7 @@ export function mapGuildToPartialResponse(guild: Guild): GuildPartialResponse {
 		embed_splash_width: embedSplashHash ? guild.embedSplashWidth : null,
 		embed_splash_height: embedSplashHash ? guild.embedSplashHeight : null,
 		splash_card_alignment: guild.splashCardAlignment,
-		features: mapGuildFeatures(guild.features),
+		features: mapClientGuildFeatures(guild.features),
 		badge_ids: Array.from(guild.badgeIds, String),
 	};
 }
@@ -68,6 +75,7 @@ export function mapGuildToGuildResponse(
 		rules_channel_id: guild.rulesChannelId ? guild.rulesChannelId.toString() : null,
 		afk_channel_id: guild.afkChannelId ? guild.afkChannelId.toString() : null,
 		afk_timeout: guild.afkTimeout,
+		max_stage_video_channel_users: guild.maxStageVideoChannelUsers ?? STAGE_LIMITS.DEFAULT_MAX_VIDEO_USERS,
 		verification_level: guild.verificationLevel,
 		mfa_level: getEffectiveGuildMfaLevel(guild.mfaLevel, guild.features, Config.instance.selfHosted),
 		nsfw_level: guild.nsfwLevel,
@@ -78,7 +86,20 @@ export function mapGuildToGuildResponse(
 		default_message_notifications: guild.defaultMessageNotifications,
 		disabled_operations: guild.disabledOperations,
 		message_history_cutoff: guild.messageHistoryCutoff ? guild.messageHistoryCutoff.toISOString() : null,
+		self_assignable_role_sections: guild.selfAssignableRoleSections.map(mapGuildSelfAssignableRoleSectionToResponse),
 		permissions: options?.permissions != null ? options.permissions.toString() : undefined,
+	};
+}
+
+export function mapGuildSelfAssignableRoleSectionToResponse(
+	section: GuildSelfAssignableRoleSection,
+): GuildSelfAssignableRoleSectionResponse {
+	return {
+		id: section.id.toString(),
+		content: section.content,
+		roles: section.roles.map((role) => ({id: role.roleId.toString(), description: role.description})),
+		max_roles: section.maxRoles,
+		required_role_ids: section.requiredRoleIds.map((roleId) => roleId.toString()),
 	};
 }
 
@@ -139,7 +160,8 @@ function mapMemberFields(member: GuildMember, userPartial: UserPartialResponse):
 		deaf: member.isDeaf,
 		communication_disabled_until: member.communicationDisabledUntil?.toISOString() ?? null,
 		profile_flags: member.profileFlags || undefined,
-		mention_flags: member.mentionFlags || undefined,
+		mention_flags: toLegacyMentionFlags(member.mentionFlags) || undefined,
+		mention_reply_flags: member.mentionFlags || undefined,
 	};
 }
 

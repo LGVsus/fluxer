@@ -4,9 +4,11 @@ use super::parse_form_number;
 use crate::{
     api::types::{
         DomainMigrationConfigUpdateRequest, EXPERIMENT_MAX_ROLLOUT_COUNTRY_CODES,
-        EXPERIMENT_MAX_TARGETED_USERS, ExperimentDeliveryConfigUpdateRequest,
-        GuildVisitsConfigUpdateRequest, InstanceConfigUpdateRequest,
-        VOICE_P2P_MAX_PARTICIPANTS_RANGE, VoiceP2pConfigUpdateRequest,
+        EXPERIMENT_MAX_TARGETED_USERS, ExperimentDeliveryConfigUpdateRequest, FAVORITES_PHASES,
+        FavoritesConfigUpdateRequest, GuildVisitsConfigUpdateRequest, InstanceConfigUpdateRequest,
+        STAGE_CHANNELS_LIMITS, SelfAssignableRolesConfigUpdateRequest,
+        StageChannelsConfigUpdateRequest, VOICE_P2P_MAX_PARTICIPANTS_RANGE,
+        VoiceP2pConfigUpdateRequest,
     },
     utils::{forms::MultiValueForm, snowflake::is_snowflake},
 };
@@ -209,6 +211,96 @@ pub(super) fn build_guild_visits_update(
                 "Excluded user IDs",
             )?),
         }),
+        ..Default::default()
+    })
+}
+
+pub(super) fn build_self_assignable_roles_update(
+    form: &MultiValueForm,
+) -> Result<InstanceConfigUpdateRequest, String> {
+    Ok(InstanceConfigUpdateRequest {
+        self_assignable_roles: Some(SelfAssignableRolesConfigUpdateRequest {
+            enabled: Some(form.bool_value("self_assignable_roles_enabled")),
+            user_basis_points: parse_form_number(
+                form,
+                "self_assignable_roles_user_basis_points",
+                "Rollout basis points",
+                0,
+                EXPERIMENT_ROLLOUT_BASIS_POINTS_MAX,
+            )?,
+            user_salt: parse_experiment_rollout_salt(form, "self_assignable_roles_user_salt")?,
+            included_user_ids: Some(parse_experiment_user_ids(
+                form.first("self_assignable_roles_included_user_ids")
+                    .unwrap_or_default(),
+                "Included user IDs",
+            )?),
+            included_guild_ids: Some(parse_experiment_user_ids(
+                form.first("self_assignable_roles_included_guild_ids")
+                    .unwrap_or_default(),
+                "Included guild IDs",
+            )?),
+            excluded_user_ids: Some(parse_experiment_user_ids(
+                form.first("self_assignable_roles_excluded_user_ids")
+                    .unwrap_or_default(),
+                "Excluded user IDs",
+            )?),
+        }),
+        ..Default::default()
+    })
+}
+
+pub(super) fn build_favorites_update(
+    form: &MultiValueForm,
+) -> Result<InstanceConfigUpdateRequest, String> {
+    let phase = match form.first("favorites_phase") {
+        Some(phase) if FAVORITES_PHASES.contains(&phase) => Some(phase.to_owned()),
+        Some(_) => return Err("Unknown Favorites phase".to_owned()),
+        None => None,
+    };
+    Ok(InstanceConfigUpdateRequest {
+        favorites: Some(FavoritesConfigUpdateRequest {
+            phase,
+            enabled: Some(form.bool_value("favorites_enabled")),
+            user_basis_points: parse_form_number(
+                form,
+                "favorites_user_basis_points",
+                "Rollout basis points",
+                0,
+                EXPERIMENT_ROLLOUT_BASIS_POINTS_MAX,
+            )?,
+            user_salt: parse_experiment_rollout_salt(form, "favorites_user_salt")?,
+            included_user_ids: Some(parse_experiment_user_ids(
+                form.first("favorites_included_user_ids")
+                    .unwrap_or_default(),
+                "Included user IDs",
+            )?),
+            included_guild_ids: Some(parse_experiment_user_ids(
+                form.first("favorites_included_guild_ids")
+                    .unwrap_or_default(),
+                "Included guild IDs",
+            )?),
+            excluded_user_ids: Some(parse_experiment_user_ids(
+                form.first("favorites_excluded_user_ids")
+                    .unwrap_or_default(),
+                "Excluded user IDs",
+            )?),
+        }),
+        ..Default::default()
+    })
+}
+
+pub(super) fn build_stage_channels_update(
+    form: &MultiValueForm,
+) -> Result<InstanceConfigUpdateRequest, String> {
+    let mut limits = std::collections::BTreeMap::new();
+    for limit in STAGE_CHANNELS_LIMITS {
+        let key = format!("stage_channels_{}", limit.key);
+        if let Some(value) = parse_form_number(form, &key, limit.label, limit.min, limit.max)? {
+            limits.insert(limit.key, value);
+        }
+    }
+    Ok(InstanceConfigUpdateRequest {
+        stage_channels: Some(StageChannelsConfigUpdateRequest { limits }),
         ..Default::default()
     })
 }

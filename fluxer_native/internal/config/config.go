@@ -6,7 +6,9 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"strings"
 
@@ -26,6 +28,7 @@ type Config struct {
 	CaddyDir string
 	CertsDir string
 	Env      spec.Env
+	SetModes map[string]string
 }
 
 var fileRefPrefixes = []string{"FLUXER_", "POSTGRES_", "MEILI_", "LIVEKIT_"}
@@ -71,11 +74,33 @@ func Load(opt Options) (*Config, error) {
 			cfg.Env[k] = v
 		}
 	}
+	if err := normalizePublicOrigin(cfg.Env); err != nil {
+		return nil, err
+	}
+	if err := spec.SetLoopback(strings.TrimSpace(cfg.Env[spec.LoopbackEnv])); err != nil {
+		return nil, err
+	}
 	cfg.Layout = spec.LayoutFromEnv(func(k string) string { return cfg.Env[k] })
 	if err := fillModes(cfg); err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+const publicOriginEnv = "FLUXER_PUBLIC_ORIGIN"
+
+func normalizePublicOrigin(env spec.Env) error {
+	raw := strings.TrimSpace(env[publicOriginEnv])
+	if raw == "" {
+		return nil
+	}
+	origin := strings.TrimRight(raw, "/")
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || u.Opaque != "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return fmt.Errorf("%s %q is not an origin. Set it to a scheme, host and optional port with no path, such as https://chat.example.com:8443", publicOriginEnv, raw)
+	}
+	env[publicOriginEnv] = origin
+	return nil
 }
 
 func resolveFileRefs(layer map[string]string, source string) error {
@@ -116,8 +141,12 @@ func ReadEnvFile(path string) (map[string]string, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return ParseEnv(f, path)
+}
+
+func ParseEnv(r io.Reader, path string) (map[string]string, error) {
 	out := map[string]string{}
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	num := 0
 	for sc.Scan() {
@@ -148,7 +177,16 @@ func unquote(v string) string {
 	if v[0] == '\'' {
 		return inner
 	}
-	return strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\n`, "\n").Replace(inner)
+	return strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\n`, "\n", `\r`, "\r").Replace(inner)
+}
+
+func Quote(v string) string {
+	if v != "" && !strings.ContainsFunc(v, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_.,:/@+=%~^", r))
+	}) {
+		return v
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`).Replace(v) + `"`
 }
 
 func validKey(k string) bool {

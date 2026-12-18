@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use crate::activity_pub::signature::{self, HostKey, RequestSigner};
+use crate::allowed_hosts::AllowedHosts;
 use crate::cache_policy::{
     UnfurlEntryExpiry, default_empty_entry_lifetime, provider_capability, unfurl_cache_key,
 };
 use crate::embed_normalizer::normalize_embeds;
+use crate::host_rewrites::{self, HostRewrites};
 use crate::media_proxy::MediaProxyClient;
 use crate::resolvers::{self, ResolveContext, ResolverResult};
 use crate::types::{NsfwMode, UnfurlRequest, UnfurlResponse, UnfurlResult};
 use anyhow::{Context, anyhow};
 use fluxer_common::config::EnvMap;
+use fluxer_common::media_keys::KeyRing;
 use fluxer_svc::shard::ShardService;
 use moka::future::Cache;
 use ring::signature::RsaKeyPair;
@@ -26,40 +29,36 @@ pub struct UnfurlShard {
     resolvers: Vec<Box<dyn crate::resolvers::Resolver>>,
     media_proxy: MediaProxyClient,
     self_hosted: bool,
+    hosted_media_base: Option<String>,
     youtube_api_key: Option<String>,
     klipy_api_key: Option<String>,
     activity_pub_key: Option<Arc<RsaKeyPair>>,
     activity_pub_host_key: Option<HostKey>,
+    host_rewrites: HostRewrites,
+    allowed_hosts: AllowedHosts,
 }
 
 pub struct ShardConfig {
     media_proxy_endpoint: String,
-    media_proxy_secret: String,
+    media_proxy_internal_key: String,
+    media_proxy_url_signing_key: String,
     media_proxy_public_endpoint: Option<String>,
     self_hosted: bool,
+    hosted_media_base: Option<String>,
     youtube_api_key: Option<String>,
     klipy_api_key: Option<String>,
     activity_pub_key: Option<Arc<RsaKeyPair>>,
     activity_pub_host_key: Option<HostKey>,
+    allowed_hosts: AllowedHosts,
 }
 
 impl ShardConfig {
     pub fn from_env(env: &EnvMap) -> anyhow::Result<Self> {
-        let (media_proxy_endpoint, media_proxy_secret) = match (
-            env.value("FLUXER_MEDIA_PROXY_ENDPOINT"),
-            env.value("FLUXER_MEDIA_PROXY_SECRET_KEY"),
-        ) {
-            (Some(endpoint), Some(secret_key)) => (endpoint, secret_key),
-            (Some(endpoint), None) => anyhow::bail!(
-                "media proxy endpoint configured without FLUXER_MEDIA_PROXY_SECRET_KEY: {endpoint}"
-            ),
-            (None, Some(_)) => anyhow::bail!(
-                "FLUXER_MEDIA_PROXY_SECRET_KEY configured without FLUXER_MEDIA_PROXY_ENDPOINT"
-            ),
-            (None, None) => anyhow::bail!(
-                "unfurl shard requires FLUXER_MEDIA_PROXY_ENDPOINT and FLUXER_MEDIA_PROXY_SECRET_KEY"
-            ),
+        let Some(media_proxy_endpoint) = env.value("FLUXER_MEDIA_PROXY_ENDPOINT") else {
+            anyhow::bail!("unfurl shard requires FLUXER_MEDIA_PROXY_ENDPOINT");
         };
+        let media_proxy_internal_key = KeyRing::internal(env)?.signing_secret().to_owned();
+        let media_proxy_url_signing_key = KeyRing::url_signing(env)?.signing_secret().to_owned();
         let media_proxy_public_endpoint = env
             .get("FLUXER_MEDIA_PROXY_PUBLIC_ENDPOINT")
             .map(|endpoint| env.normalize_public_endpoint(endpoint))
@@ -88,9 +87,14 @@ impl ShardConfig {
         };
         Ok(Self {
             media_proxy_endpoint,
-            media_proxy_secret,
+            media_proxy_internal_key,
+            media_proxy_url_signing_key,
             media_proxy_public_endpoint,
             self_hosted: env.read_bool("FLUXER_SELF_HOSTED", false),
+            hosted_media_base: env
+                .value("FLUXER_HOSTED_MEDIA_BASE_URL")
+                .map(|base| base.trim_end_matches('/').to_owned())
+                .filter(|base| !base.is_empty()),
             youtube_api_key: env
                 .value("FLUXER_YOUTUBE_API_KEY")
                 .or_else(|| env.value("YOUTUBE_API_KEY")),
@@ -99,12 +103,17 @@ impl ShardConfig {
                 .or_else(|| env.value("KLIPY_API_KEY")),
             activity_pub_key,
             activity_pub_host_key,
+            allowed_hosts: AllowedHosts::from_env(env)?,
         })
     }
 }
 
 impl UnfurlShard {
-    pub fn new(lifetime: Duration, config: ShardConfig) -> anyhow::Result<Self> {
+    pub fn new(
+        lifetime: Duration,
+        config: ShardConfig,
+        host_rewrites: HostRewrites,
+    ) -> anyhow::Result<Self> {
         let http_client = base_http_client_builder()
             .dns_resolver(Arc::new(crate::network_policy::PinnedDnsResolver))
             .build()
@@ -122,7 +131,8 @@ impl UnfurlShard {
         );
         let media_proxy = MediaProxyClient::new_with_public_endpoint(
             &config.media_proxy_endpoint,
-            &config.media_proxy_secret,
+            &config.media_proxy_internal_key,
+            &config.media_proxy_url_signing_key,
             config.media_proxy_public_endpoint.as_deref(),
             media_proxy_http_client,
         );
@@ -140,10 +150,13 @@ impl UnfurlShard {
             resolvers,
             media_proxy,
             self_hosted: config.self_hosted,
+            hosted_media_base: config.hosted_media_base,
             youtube_api_key: config.youtube_api_key,
             klipy_api_key: config.klipy_api_key,
             activity_pub_key: config.activity_pub_key,
             activity_pub_host_key: config.activity_pub_host_key,
+            host_rewrites,
+            allowed_hosts: config.allowed_hosts,
         })
     }
 
@@ -155,21 +168,33 @@ impl UnfurlShard {
         klipy_api_key: Option<&str>,
         activity_pub_key_id: Option<&str>,
     ) -> anyhow::Result<UnfurlResult> {
-        let parsed = Url::parse(url_str)?;
+        let posted = Url::parse(url_str)?;
 
-        if self.media_proxy.is_own_url(parsed.as_str()) {
-            return Ok(self.resolve_own_media(&parsed, nsfw_mode).await);
+        if self.media_proxy.is_own_url(posted.as_str()) {
+            return Ok(self.resolve_own_media(&posted, nsfw_mode).await);
         }
 
+        if !self.allowed_hosts.allows(&posted) {
+            return Ok(UnfurlResult {
+                embeds: Vec::new(),
+                cache_ttl_seconds: None,
+            });
+        }
+
+        let rewritten = self.host_rewrites.rewrite(&posted);
+        let parsed = rewritten.clone().unwrap_or_else(|| posted.clone());
         let (fetch_url, matched_resolver_idx) = self.find_transform(&parsed);
 
+        let allowed_hosts = self.allowed_hosts.with_start(&fetch_url);
         let ctx = ResolveContext {
             url: fetch_url.clone(),
             original_url: parsed.clone(),
             http_client: self.http_client.clone(),
             nsfw_mode,
             media_proxy: &self.media_proxy,
+            allowed_hosts: &allowed_hosts,
             self_hosted: self.self_hosted,
+            hosted_media_base: self.hosted_media_base.clone(),
             youtube_api_key: youtube_api_key
                 .map(str::to_owned)
                 .or_else(|| self.youtube_api_key.clone()),
@@ -186,7 +211,7 @@ impl UnfurlShard {
         if let Some(idx) = matched_resolver_idx {
             match self.resolvers[idx].resolve(&ctx).await {
                 Ok(result) if !result.embeds.is_empty() => {
-                    return Ok(self.finalize_result(result));
+                    return Ok(self.finalize_posted(result, rewritten.as_ref(), &posted));
                 }
                 Ok(_) => {}
                 Err(err) => {
@@ -206,7 +231,7 @@ impl UnfurlShard {
             if resolver.matches(&fetch_url) {
                 match resolver.resolve(&ctx).await {
                     Ok(result) if !result.embeds.is_empty() => {
-                        return Ok(self.finalize_result(result));
+                        return Ok(self.finalize_posted(result, rewritten.as_ref(), &posted));
                     }
                     Ok(_) => {}
                     Err(err) => {
@@ -254,6 +279,18 @@ impl UnfurlShard {
         (url.clone(), None)
     }
 
+    fn finalize_posted(
+        &self,
+        mut result: ResolverResult,
+        rewritten: Option<&Url>,
+        posted: &Url,
+    ) -> UnfurlResult {
+        if let Some(rewritten) = rewritten {
+            host_rewrites::restore_posted_links(&mut result.embeds, rewritten, posted);
+        }
+        self.finalize_result(result)
+    }
+
     fn finalize_result(&self, result: ResolverResult) -> UnfurlResult {
         UnfurlResult {
             embeds: normalize_embeds(result.embeds, &self.media_proxy),
@@ -275,7 +312,7 @@ fn build_l2_cache(
 
 fn base_http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (compatible; Fluxerbot/1.0; +https://fluxer.com)")
+        .user_agent(fluxer_common::bot_user_agent::bot_user_agent())
         .timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .no_gzip()
@@ -306,7 +343,7 @@ impl ShardService for UnfurlShard {
             } => {
                 let nsfw = nsfw_mode.unwrap_or_default();
                 let cache_key = unfurl_cache_key(
-                    url,
+                    &self.host_rewrites.cache_url(url),
                     nsfw,
                     provider_capability(youtube_api_key.is_some(), klipy_api_key.is_some()),
                 );

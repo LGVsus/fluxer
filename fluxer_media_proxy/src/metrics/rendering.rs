@@ -187,6 +187,11 @@ pub(super) fn render_metrics(out: &mut String, metrics: &Metrics) -> fmt::Result
     )?;
     render_counter(
         out,
+        "fluxer_media_proxy_rejected_url_attempts_total",
+        &metrics.external.rejected_url_attempts,
+    )?;
+    render_counter(
+        out,
         "fluxer_media_proxy_external_buffer_rejected_total",
         &metrics.external.external_buffer_rejected,
     )?;
@@ -204,6 +209,25 @@ pub(super) fn render_metrics(out: &mut String, metrics: &Metrics) -> fmt::Result
         out,
         "fluxer_media_proxy_relay_upstream_retries_total",
         &metrics.relay.relay_upstream_retries,
+    )?;
+    render_histogram(
+        out,
+        "fluxer_media_proxy_relay_body_receive_ms",
+        &metrics.relay.relay_body_receive,
+    )?;
+    writeln!(
+        out,
+        "# TYPE fluxer_media_proxy_relay_upstream_put_ms histogram"
+    )?;
+    metrics.relay.relay_upstream_put_ok.render_series(
+        out,
+        "fluxer_media_proxy_relay_upstream_put_ms",
+        Some("outcome=\"ok\""),
+    )?;
+    metrics.relay.relay_upstream_put_error.render_series(
+        out,
+        "fluxer_media_proxy_relay_upstream_put_ms",
+        Some("outcome=\"error\""),
     )?;
     render_counter(
         out,

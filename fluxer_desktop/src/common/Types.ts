@@ -61,6 +61,7 @@ import type {AccountEngineRendererAPI} from '@fluxer/desktop_ipc/src/AccountEngi
 import type {DesktopBootStateAPI} from '@fluxer/desktop_ipc/src/BootStateContract';
 import type {DesktopHandoffAPI} from '@fluxer/desktop_ipc/src/BrowserHandoffContract';
 import type {DesktopCapabilityManifest} from '@fluxer/desktop_ipc/src/CapabilityManifest';
+import type {DesktopFavoritesCopiesAPI} from '@fluxer/desktop_ipc/src/FavoritesCopiesContract';
 import type {NativeGatewayTransportAPI} from '@fluxer/desktop_ipc/src/GatewayTransportContract';
 import type {DesktopKnownInstanceStorageAPI} from '@fluxer/desktop_ipc/src/KnownInstanceContract';
 import type {DesktopModuleAPI, DesktopUpdateAPI} from '@fluxer/desktop_ipc/src/ModuleContract';
@@ -90,6 +91,7 @@ export interface DesktopInfo {
 	portable: boolean;
 	flatpak: boolean;
 	flatpakAppId: string | null;
+	shellUpdates: 'app' | 'download' | 'package-manager';
 	chromiumRuntime: ChromiumRuntimeInfo;
 }
 
@@ -113,6 +115,12 @@ export interface DesktopWindowBehaviorSettings {
 	activeSmoothScrolling: boolean;
 	middleClickAutoscroll: boolean;
 	activeMiddleClickAutoscroll: boolean;
+}
+
+export interface LinuxAppMenuEntryState {
+	available: boolean;
+	enabled: boolean;
+	prompt: boolean;
 }
 
 export type UpdaterContext = 'user' | 'background' | 'focus';
@@ -295,6 +303,7 @@ export interface ElectronAPI {
 	cacheVoiceBackgroundMedia: (options: VoiceBackgroundMediaCacheRequest) => Promise<VoiceBackgroundMediaCacheResult>;
 	readVoiceBackgroundMedia: (id: string) => Promise<VoiceBackgroundMediaReadResult | null>;
 	deleteVoiceBackgroundMedia: (id: string) => Promise<void>;
+	favoritesCopies: DesktopFavoritesCopiesAPI;
 	getDesktopTroubleshootingSettings: () => Promise<DesktopTroubleshootingSettings>;
 	setDesktopDisableHardwareAcceleration: (
 		options: SetDesktopTroubleshootingDisableHardwareAccelerationOptions,
@@ -308,6 +317,8 @@ export interface ElectronAPI {
 	windowMaximize: () => void;
 	windowClose: () => void;
 	windowIsMaximized: () => Promise<boolean>;
+	windowIsShown: () => Promise<boolean>;
+	onWindowShownChange: (callback: (shown: boolean) => void) => () => void;
 	onDownloadsChanged: (handler: (entries: Array<DownloadEntryEvent>) => void) => () => void;
 	downloadsList: () => Promise<Array<DownloadEntryEvent>>;
 	downloadCancel: (id: string) => void;
@@ -335,6 +346,9 @@ export interface ElectronAPI {
 	autostartIsEnabled: () => Promise<boolean>;
 	autostartIsInitialized: () => Promise<boolean>;
 	autostartMarkInitialized: () => Promise<void>;
+	linuxAppMenuEntryGet: () => Promise<LinuxAppMenuEntryState>;
+	linuxAppMenuEntrySet: (enabled: boolean) => Promise<LinuxAppMenuEntryState>;
+	linuxAppMenuEntryDismissPrompt: () => Promise<void>;
 	checkMediaAccess: (type: MediaAccessType) => Promise<MediaAccessStatus>;
 	requestMediaAccess: (type: MediaAccessType) => Promise<boolean>;
 	openMediaAccessSettings: (type: MediaAccessType) => Promise<void>;
@@ -404,6 +418,7 @@ export interface ElectronAPI {
 	spellcheckReplaceMisspelling: (replacement: string) => Promise<void>;
 	spellcheckAddWordToDictionary: (word: string) => Promise<void>;
 	passkeyIsSupported: () => Promise<boolean>;
+	passkeySupportsPhone: () => Promise<boolean>;
 	passkeyAuthenticate: (
 		options: PublicKeyCredentialRequestOptionsJSON,
 		requestContext?: {pin?: string; instanceKey?: string},

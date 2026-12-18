@@ -28,6 +28,8 @@ pub type IdentifyFlags {
     debounce_message_reactions: Bool,
     channel_threads: Bool,
     guild_visits: Bool,
+    stage_channels: Bool,
+    favorites: Bool,
   )
 }
 
@@ -101,6 +103,7 @@ pub type SessionInbox {
   )
   PresenceFrame(user: UserId, payload: RawJson, facts: DispatchFacts)
   GuildDown(guild: GuildId, retry_after_ms: Int)
+  GuildLost(guild: GuildId, retry_after_ms: Int)
   GuildRebound(guild: GuildId, kept: Bool)
   PresenceRebound(kept: Bool)
   Terminate(reason: TerminateReason)
@@ -128,7 +131,7 @@ pub fn new_session_id() -> SessionId {
 }
 
 pub fn session_id_from_string(text: String) -> Result(SessionId, Nil) {
-  case string.byte_size(text) {
+  case string.code_unit_size(text) {
     32 -> Ok(SessionId(text))
     _ -> Error(Nil)
   }
@@ -181,5 +184,18 @@ pub fn no_flags() -> IdentifyFlags {
     debounce_message_reactions: False,
     channel_threads: False,
     guild_visits: False,
+    stage_channels: False,
+    favorites: False,
   )
+}
+
+@external(erlang, "erlang", "tuple_size")
+fn flags_size(flags: IdentifyFlags) -> Int
+
+pub fn stage_capable(flags: IdentifyFlags, bot: Bool) -> Bool {
+  bot || { flags_size(flags) > 4 && flags.stage_channels }
+}
+
+pub fn favorites_capable(flags: IdentifyFlags) -> Bool {
+  flags_size(flags) > 5 && flags.favorites
 }

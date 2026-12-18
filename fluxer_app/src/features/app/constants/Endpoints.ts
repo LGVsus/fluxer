@@ -68,6 +68,7 @@ export const Endpoints = {
 	OAUTH_AUTHORIZATIONS_REVOKE: '/oauth2/@me/authorizations/revoke',
 	CHANNEL: (channelId: string) => `/channels/${channelId}`,
 	CHANNEL_ATTACHMENTS: (channelId: string) => `/channels/${channelId}/attachments`,
+	CHANNEL_ATTACHMENTS_ABORT: (channelId: string) => `/channels/${channelId}/attachments/abort`,
 	CHANNEL_ATTACHMENTS_COMPLETE: (channelId: string) => `/channels/${channelId}/attachments/complete`,
 	CHANNEL_INVITES: (channelId: string) => `/channels/${channelId}/invites`,
 	CHANNEL_RECIPIENT: (channelId: string, userId: string) => `/channels/${channelId}/recipients/${userId}`,
@@ -76,7 +77,6 @@ export const Endpoints = {
 	CHANNEL_MESSAGE: (channelId: string, messageId: string) => `/channels/${channelId}/messages/${messageId}`,
 	CHANNEL_MESSAGE_ATTACHMENT: (channelId: string, messageId: string, attachmentId: string) =>
 		`/channels/${channelId}/messages/${messageId}/attachments/${attachmentId}`,
-	CHANNEL_MESSAGE_ACK: (channelId: string, messageId: string) => `/channels/${channelId}/messages/${messageId}/ack`,
 	CHANNEL_MESSAGE_CROSSPOST: (channelId: string, messageId: string) =>
 		`/channels/${channelId}/messages/${messageId}/crosspost`,
 	CHANNEL_MESSAGE_CROSSPOST_SOURCE: (channelId: string, messageId: string) =>
@@ -85,6 +85,11 @@ export const Endpoints = {
 		`/channels/${channelId}/messages/${messageId}/reactions/${emoji}`,
 	CHANNEL_MESSAGE_REACTION_USERS: (channelId: string, messageId: string, emoji: string) =>
 		`/channels/${channelId}/messages/${messageId}/reactions/${emoji}/users`,
+	CHANNEL_POLL_MY_ANSWERS: (channelId: string, messageId: string) =>
+		`/channels/${channelId}/polls/${messageId}/answers/@me`,
+	CHANNEL_POLL_ANSWER_VOTERS: (channelId: string, messageId: string, answerId: number) =>
+		`/channels/${channelId}/polls/${messageId}/answers/${answerId}`,
+	CHANNEL_POLL_EXPIRE: (channelId: string, messageId: string) => `/channels/${channelId}/polls/${messageId}/expire`,
 	CHANNEL_MESSAGE_REACTION_QUERY: (channelId: string, messageId: string, emoji: string, query = ME) =>
 		`/channels/${channelId}/messages/${messageId}/reactions/${emoji}/${query}`,
 	CHANNEL_MESSAGE_REACTIONS: (channelId: string, messageId: string) =>
@@ -127,7 +132,11 @@ export const Endpoints = {
 	GUILD_ROLE: (guildId: string, roleId: string) => `/guilds/${guildId}/roles/${roleId}`,
 	GUILD_ROLES: (guildId: string) => `/guilds/${guildId}/roles`,
 	GUILD_ROLE_HOIST_POSITIONS: (guildId: string) => `/guilds/${guildId}/roles/hoist-positions`,
+	GUILD_SELF_ASSIGNABLE_ROLES: (guildId: string) => `/guilds/${guildId}/self-assignable-roles`,
 	GUILD_DELETE: (guildId: string) => `/guilds/${guildId}/delete`,
+	GUILD_VOICE_STATE: (guildId: string, userId = ME) => `/guilds/${guildId}/voice-states/${userId}`,
+	STAGE_INSTANCES: '/stage-instances',
+	STAGE_INSTANCE: (channelId: string) => `/stage-instances/${channelId}`,
 	GUILD_TRANSFER_OWNERSHIP: (guildId: string) => `/guilds/${guildId}/transfer-ownership`,
 	GUILD_EMOJI: (guildId: string, emojiId: string) => `/guilds/${guildId}/emojis/${emojiId}`,
 	GUILD_EMOJIS: (guildId: string) => `/guilds/${guildId}/emojis`,
@@ -148,6 +157,9 @@ export const Endpoints = {
 	GIFT: (code: string) => `/gifts/${code}`,
 	GIFT_REDEEM: (code: string) => `/gifts/${code}/redeem`,
 	USER_GIFTS: '/users/@me/gifts',
+	USER_GIFT: (code: string) => `/users/@me/gifts/${code}`,
+	USER_GIFT_LINK: (code: string) => `/users/@me/gifts/${code}/link`,
+	USER_GIFT_LINKS: '/users/@me/gifts/links',
 	PREMIUM_VISIONARY_REJOIN: '/premium/visionary/rejoin',
 	PREMIUM_STATE: '/premium/state',
 	PREMIUM_PERKS_DISABLED: '/premium/perks-disabled',
@@ -164,6 +176,7 @@ export const Endpoints = {
 	STRIPE_CHECKOUT_SUBSCRIPTION: '/stripe/checkout/subscription',
 	STRIPE_CHECKOUT_GIFT: '/stripe/checkout/gift',
 	BILLING_DOCUMENT_PDF: (documentId: string) => `/users/@me/billing/documents/${encodeURIComponent(documentId)}/pdf`,
+	CLIENT_CRASH_REPORTS: '/client/crash-reports',
 	OPERATOR_PASS_STATE: '/operator-pass/state',
 	OPERATOR_PASS_CHECKOUT: '/operator-pass/checkout',
 	OPERATOR_PASS_PURCHASES: '/operator-pass/purchases',
@@ -182,7 +195,6 @@ export const Endpoints = {
 	OPERATOR_PASS_OFFER: (offerId: string) => `/operator-pass/offers/${encodeURIComponent(offerId)}`,
 	OPERATOR_PASS_OFFER_ACCEPT: (offerId: string) => `/operator-pass/offers/${encodeURIComponent(offerId)}/accept`,
 	OPERATOR_PASS_OFFER_DECLINE: (offerId: string) => `/operator-pass/offers/${encodeURIComponent(offerId)}/decline`,
-	READ_STATES_ACK_BULK: '/read-states/ack-bulk',
 	READ_STATES_ACK: '/read-states/ack',
 	DSA_REPORT_EMAIL_SEND: '/reports/dsa/email/send',
 	DSA_REPORT_EMAIL_VERIFY: '/reports/dsa/email/verify',
@@ -202,6 +214,7 @@ export const Endpoints = {
 	USER_ME: '/users/@me',
 	USER_TERMS_ACCEPTANCE: '/users/@me/terms-acceptance',
 	USER_DATE_OF_BIRTH: '/users/@me/date-of-birth',
+	USER_DATE_OF_BIRTH_SKIP: '/users/@me/date-of-birth/skip',
 	USER_AGE_RANGE: '/users/@me/age-range',
 	USER_CLAIM: '/users/@me/claim',
 	USER_EMAIL_VERIFICATION_SEND: '/users/@me/email-verification/send',
@@ -267,10 +280,17 @@ export const Endpoints = {
 	USER_ENTRANCE_SOUND: (soundId: string) => `/users/@me/entrance-sounds/${soundId}`,
 	USER_ENTRANCE_SOUND_SELECTIONS: '/users/@me/entrance-sound-selections',
 	VOICE_CHANNEL_ENTRANCE_SOUND: (channelId: string) => `/voice/channels/${channelId}/entrance-sound`,
-	VOICE_P2P_CONNECTION_REPORTS: '/voice/p2p/connection-reports',
 	USER_FAVORITE_MEMES: (query = ME) => `/users/${query}/memes`,
 	USER_FAVORITE_MEME: (query = ME, memeId: string) => `/users/${query}/memes/${memeId}`,
 	USER_FAVORITE_GIFS_RESOLVE: (query = ME) => `/users/${query}/favorite-gifs/resolve`,
+	USER_FAVORITES: (query = ME) => `/users/${query}/favorites`,
+	USER_FAVORITES_BOOT: (query = ME) => `/users/${query}/favorites/boot`,
+	USER_FAVORITES_SEARCH: (query = ME) => `/users/${query}/favorites/search`,
+	USER_FAVORITES_STATE: (query = ME) => `/users/${query}/favorites/state`,
+	USER_FAVORITES_BULK_DELETE: (query = ME) => `/users/${query}/favorites/bulk-delete`,
+	USER_FAVORITES_UPLOAD: (query = ME) => `/users/${query}/favorites/upload`,
+	USER_FAVORITE_ITEM: (query = ME, itemId: string) => `/users/${query}/favorites/${itemId}`,
+	USER_FAVORITE_ITEM_FILE: (query = ME, itemId: string) => `/users/${query}/favorites/${itemId}/file`,
 	CHANNEL_MESSAGE_FAVORITE_MEMES: (channelId: string, messageId: string) =>
 		`/channels/${channelId}/messages/${messageId}/memes`,
 	STREAM_PREVIEW: (streamKey: string) => `/streams/${streamKey}/preview`,

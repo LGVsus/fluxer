@@ -3,6 +3,7 @@
 import Accessibility from '@app/features/accessibility/state/Accessibility';
 import {accountOwnsActiveView} from '@app/features/auth/state/AccountViewOwnership';
 import * as ChannelStickerCommands from '@app/features/channel/commands/ChannelStickerCommands';
+import {getMessageEditBlockText, getMessagePermissions} from '@app/features/channel/components/MessageActionUtils';
 import ChannelSticker from '@app/features/channel/state/ChannelSticker';
 import Channels from '@app/features/channel/state/Channels';
 import * as CommandUtils from '@app/features/devtools/utils/CommandUtils';
@@ -31,6 +32,7 @@ import {
 	isAttachmentOnlyMessage,
 } from '@app/features/messaging/utils/MessageEditContentUtils';
 import {canSubmitMessage, hasVisibleMessageContent} from '@app/features/messaging/utils/MessageRequestUtils';
+import {parseMessageMarkdownRefs} from '@app/features/messaging/utils/markdown/MarkdownRefs';
 import {
 	getReactionShorthandTargetId,
 	parseReactionShorthand,
@@ -41,6 +43,7 @@ import Permission from '@app/features/permissions/state/Permission';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import Presence from '@app/features/presence/state/Presence';
 import RollingTypingSender from '@app/features/typing/rolling/RollingTypingSender';
+import * as ToastCommands from '@app/features/ui/commands/ToastCommands';
 import * as FormUtils from '@app/lib/forms';
 import {Permissions} from '@fluxer/constants/src/ChannelConstants';
 import {GuildOperations} from '@fluxer/constants/src/GuildConstants';
@@ -58,8 +61,6 @@ const COULDN_T_RUN_THAT_COMMAND_DESCRIPTOR = msg({
 const logger = new Logger('useTextareaSubmit');
 const MENTION_EVERYONE_THRESHOLD = import.meta.env.DEV ? 0 : 50;
 const MENTION_COUNT_LOAD_TIMEOUT_MS = 1500;
-const ROLE_MENTION_PATTERN = /<@&(\d+)>/g;
-const CUSTOM_EMOJI_MARKDOWN_PATTERN = /<a?:[a-zA-Z0-9_+-]{2,}:([0-9]+)>/g;
 
 const mentionTypePriority: Record<MentionType, number> = {
 	'@everyone': 3,
@@ -270,8 +271,9 @@ export const useTextareaSubmit = ({
 			}
 			const channel = Channels.getChannel(channelId);
 			const canMentionEveryone = Boolean(channel && Permission.can(Permissions.MENTION_EVERYONE, channel));
-			const includesEveryoneMention = content.includes('@everyone');
-			const includesHereMention = content.includes('@here');
+			const mentions = parseMessageMarkdownRefs(content).mentions;
+			const includesEveryoneMention = mentions.some((mention) => mention.kind === 'Everyone');
+			const includesHereMention = mentions.some((mention) => mention.kind === 'Here');
 			if (canMentionEveryone && (includesEveryoneMention || includesHereMention)) {
 				await ensureMentionCountsLoaded(guildId, channelId);
 			}
@@ -337,11 +339,9 @@ export const useTextareaSubmit = ({
 			}
 			const guild = Guilds.getGuild(guildId);
 			if (guild) {
-				ROLE_MENTION_PATTERN.lastIndex = 0;
 				const mentionedRoles = new Set<string>();
-				let match: RegExpExecArray | null = null;
-				while ((match = ROLE_MENTION_PATTERN.exec(content))) {
-					mentionedRoles.add(match[1]);
+				for (const mention of mentions) {
+					if (mention.kind === 'Role') mentionedRoles.add(mention.id);
 				}
 				if (mentionedRoles.size > 0) {
 					for (const roleId of mentionedRoles) {
@@ -414,11 +414,11 @@ export const useTextareaSubmit = ({
 		(content: string): boolean => {
 			const storedChannel = Channels.getChannel(channelId);
 			const channel = storedChannel === undefined ? null : storedChannel;
-			CUSTOM_EMOJI_MARKDOWN_PATTERN.lastIndex = 0;
-			let match: RegExpExecArray | null = null;
-			while ((match = CUSTOM_EMOJI_MARKDOWN_PATTERN.exec(content))) {
-				const emojiId = match[1];
-				const emoji = Emoji.getEmojiById(emojiId);
+			for (const kind of parseMessageMarkdownRefs(content).emojis) {
+				if (kind.kind !== 'Custom') {
+					continue;
+				}
+				const emoji = Emoji.getEmojiById(kind.id);
 				if (!emoji) {
 					continue;
 				}
@@ -555,7 +555,10 @@ export const useTextareaSubmit = ({
 		}
 		if (replaceCommand) {
 			const lastMessage = Messages.getLastEditableMessage(channelId);
-			if (lastMessage) {
+			const permissions = lastMessage ? getMessagePermissions(lastMessage) : null;
+			if (permissions?.editBlock) {
+				ToastCommands.error(getMessageEditBlockText(i18n, permissions.channel, permissions.editBlock));
+			} else if (lastMessage && permissions?.canEditMessage) {
 				const newContent = ReplaceCommandUtils.executeReplaceCommand(lastMessage.content, replaceCommand);
 				if (newContent !== lastMessage.content) {
 					MessageCommands.confirmPublishedMessageEdit(i18n, lastMessage, () => {

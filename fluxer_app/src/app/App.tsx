@@ -2,8 +2,9 @@
 
 import styles from '@app/app/App.module.css';
 import {router} from '@app/app/Router';
-import {SkipToContentLink} from '@app/app/SkipToContentLink';
+import {AppSkipLinks, SkipToContentLink} from '@app/app/SkipToContentLink';
 import {NekoSprite} from '@app/features/accessibility/components/NekoSprite';
+import {ScreenReaderAnnouncer} from '@app/features/accessibility/components/ScreenReaderAnnouncer';
 import Accessibility from '@app/features/accessibility/state/Accessibility';
 import AccountEngine from '@app/features/account_engine/state/AccountEngine';
 import {DndContext} from '@app/features/app/components/layout/DndContext';
@@ -26,6 +27,7 @@ import RuntimeCrash from '@app/features/app/state/RuntimeCrash';
 import {afterBootReveal} from '@app/features/boot_state/BootReveal';
 import BootStateRestore from '@app/features/boot_state/BootStateRestore';
 import {showMyselfTypingHelper} from '@app/features/devtools/utils/ShowMyselfTypingHelper';
+import FavoritesRollout from '@app/features/favorites/state/FavoritesRollout';
 import GatewaySessions from '@app/features/gateway/transport/GatewaySessionPool';
 import {AppI18nProvider} from '@app/features/i18n/components/AppI18nProvider';
 import MemberSidebar from '@app/features/member/state/MemberSidebar';
@@ -39,10 +41,10 @@ import {QUICK_SWITCHER_PORTAL_ID} from '@app/features/search/components/quick_sw
 import {useCustomThemeStyle, useInstanceCustomCss} from '@app/features/theme/hooks/useCustomThemeStyle';
 import {useRemScaleTracking} from '@app/features/theme/hooks/useRemScaleTracking';
 import {useThemeCssVariables} from '@app/features/theme/hooks/useThemeCssVariables';
+import AppFont from '@app/features/theme/state/AppFont';
 import Theme from '@app/features/theme/state/Theme';
 import ThemeLibrary from '@app/features/theme/state/ThemeLibrary';
 import ThemeProfile from '@app/features/theme/state/ThemeProfile';
-import WindowsFont from '@app/features/theme/state/WindowsFont';
 import * as ThemeSettingsCommands from '@app/features/theme_settings/commands/ThemeSettingsCommands';
 import ThemeSettingsState from '@app/features/theme_settings/state/ThemeSettingsState';
 import {canTrustSites} from '@app/features/theme_settings/state/TrustedSites';
@@ -197,7 +199,8 @@ export const AppWrapper = observer(({children}: AppWrapperProps) => {
 	useDocumentClassToggle('reduced-motion', reducedMotion);
 	useDocumentClassToggle('mobile-layout', MobileLayout.platformMobileDetected || MobileLayout.enabled);
 	useDocumentClassToggle(UNFOCUSED_FULLY_INTERACTIVE_CLASS, stayInteractiveWhenUnfocused);
-	useDocumentClassToggle('windows-fluxer-sans', WindowsFont.useFluxerSans);
+	useDocumentClassToggle('system-font', AppFont.usesSystemFont);
+	useDocumentClassToggle('favorites-enabled', FavoritesRollout.enabled);
 	useDesktopAllowTransparency(isNative);
 	useWindowEventListeners();
 	useRemScaleTracking();
@@ -244,12 +247,17 @@ export const AppWrapper = observer(({children}: AppWrapperProps) => {
 				)}
 				<div ref={ringsContainerRef} className={styles.appContainer} data-flx="app.app.app-wrapper.app-container">
 					<FocusRingScope containerRef={ringsContainerRef} data-flx="app.app.app-wrapper.focus-ring-scope">
-						<SkipToContentLink data-flx="app.app.app-wrapper.skip-to-content-link" />
+						{isAuthLayout ? (
+							<SkipToContentLink data-flx="app.app.app-wrapper.skip-to-content-link" />
+						) : (
+							<AppSkipLinks data-flx="app.app.app-wrapper.app-skip-links" />
+						)}
 						{children}
 					</FocusRingScope>
 				</div>
 				<div className={styles.overlayScope} data-flx="app.app.app-wrapper.overlay-scope">
 					<NekoSprite data-flx="app.app.app-wrapper.neko-sprite" />
+					<ScreenReaderAnnouncer data-flx="app.app.app-wrapper.screen-reader-announcer" />
 					<div
 						id={QUICK_SWITCHER_PORTAL_ID}
 						className={styles.quickSwitcherPortal}

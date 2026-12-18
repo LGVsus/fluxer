@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import Accessibility from '@app/features/accessibility/state/Accessibility';
+import {registerJumpSectionFocusHandler} from '@app/features/accessibility/utils/JumpSections';
 import {ConfirmModal} from '@app/features/app/components/dialogs/ConfirmModal';
 import {reportSkeletonComposerLayout} from '@app/features/app/components/skeleton/SkeletonLayoutMemory';
 import {useContextMenuHoverState} from '@app/features/app/hooks/useContextMenuHoverState';
@@ -31,6 +32,7 @@ import {
 	getMentionTitle,
 	MentionEveryonePopout,
 } from '@app/features/channel/components/MentionEveryonePopout';
+import {getMessagePermissions} from '@app/features/channel/components/MessageActionUtils';
 import {MessageCharacterCounter} from '@app/features/channel/components/MessageCharacterCounter';
 import {SlashCommandParamBar} from '@app/features/channel/components/SlashCommandParamBar';
 import {SlowmodeIndicator} from '@app/features/channel/components/SlowmodeIndicator';
@@ -53,6 +55,8 @@ import * as ChannelDisplayUtils from '@app/features/channel/utils/ChannelUtils';
 import ExpressionPicker from '@app/features/emoji/state/ExpressionPicker';
 import type {FlatEmoji} from '@app/features/emoji/types/EmojiTypes';
 import {ExpressionPickerSheet} from '@app/features/expressions/components/modals/ExpressionPickerSheet';
+import {ChatGiftSendBar} from '@app/features/gift/components/ChatGiftSendBar';
+import {getChatGiftSendOffer} from '@app/features/gift/state/ChatGiftSend';
 import GuildGuilds from '@app/features/guild/state/Guilds';
 import {CANCEL_DESCRIPTOR, CONTINUE_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
 import type {ComposerHandle} from '@app/features/lexical/composer/ComposerHandle';
@@ -70,6 +74,7 @@ import * as MessageCommands from '@app/features/messaging/commands/MessageComman
 import {showAttachmentPermissionDeniedModal} from '@app/features/messaging/components/alerts/AttachmentPermissionDeniedModal';
 import {FileSizeTooLargeModal} from '@app/features/messaging/components/alerts/FileSizeTooLargeModal';
 import {TooManyAttachmentsModal} from '@app/features/messaging/components/alerts/TooManyAttachmentsModal';
+import {CreatePollModal} from '@app/features/messaging/components/modals/poll/CreatePollModal';
 import {useTextareaAttachments} from '@app/features/messaging/hooks/useCloudUpload';
 import {useMarkdownKeybinds} from '@app/features/messaging/hooks/useMarkdownKeybinds';
 import {type SendMessageFunction, useMessageSubmission} from '@app/features/messaging/hooks/useMessageSubmission';
@@ -90,6 +95,7 @@ import MessageEdit from '@app/features/messaging/state/MessageEdit';
 import MessageEditMobile from '@app/features/messaging/state/MessageEditMobile';
 import MessageReply from '@app/features/messaging/state/MessageReply';
 import Messages from '@app/features/messaging/state/MessagingMessages';
+import PollsRollout from '@app/features/messaging/state/PollsRollout';
 import {CloudUpload} from '@app/features/messaging/upload/CloudUpload';
 import {canAttachFilesInChannel} from '@app/features/messaging/utils/AttachmentPermissionUtils';
 import {openFilePicker} from '@app/features/messaging/utils/FilePickerUtils';
@@ -105,6 +111,7 @@ import {
 	resolveTypedEmojiShortcodes,
 	resolveTypedEmojiToken,
 } from '@app/features/messaging/utils/TypedEmojiShortcodeUtils';
+import Permission from '@app/features/permissions/state/Permission';
 import {AppStorageKey} from '@app/features/platform/state/AppStorageKeys';
 import {ComponentBus} from '@app/features/platform/utils/ComponentBus';
 import {awaitHydration} from '@app/features/platform/utils/MobXPersistence';
@@ -124,6 +131,8 @@ import MobileLayout from '@app/features/ui/state/MobileLayout';
 import Users from '@app/features/user/state/Users';
 import {openVoiceMessageComposerModal} from '@app/features/voice/components/VoiceMessageComposerModal';
 import {flxElementClassName} from '@app/lib/react';
+import {Permissions} from '@fluxer/constants/src/ChannelConstants';
+import {POLL_CHANNEL_TYPES} from '@fluxer/constants/src/PollConstants';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
 import {PlusIcon} from '@phosphor-icons/react';
@@ -205,7 +214,6 @@ export const LexicalChannelTextareaContent = observer(
 			initialDraftDisplay = draft;
 		}
 		const [isFocused, setIsFocused] = useState(false);
-		const [isInputAreaFocused, setIsInputAreaFocused] = useState(false);
 		const initialDraftRef = useRef({
 			display: initialDraftDisplay,
 			segments: initialDraftDisplay.length === 0 ? [] : draftSegments.map((segment) => ({...segment})),
@@ -222,6 +230,7 @@ export const LexicalChannelTextareaContent = observer(
 		const mentionModalKey = useMemo(() => `mention-everyone-modal-${channel.id}`, [channel.id]);
 		const [mobilePlusSheetOpen, setMobilePlusSheetOpen] = useState(false);
 		const autocompleteListId = useId();
+		const replyBarDescriptionId = useId();
 		const handleRef = useRef<ComposerHandle | null>(null);
 		const editorDisplayRef = useRef(initialDraftRef.current.display);
 		const editableRef = useRef<HTMLDivElement | null>(null);
@@ -243,6 +252,16 @@ export const LexicalChannelTextareaContent = observer(
 				? containerRef.current.querySelector<HTMLDivElement>('[data-channel-textarea]')
 				: null;
 		}, []);
+		useEffect(() => {
+			const container = containerRef.current;
+			if (!container || textareaInputDisabled) return;
+			return registerJumpSectionFocusHandler(container, () => {
+				const handle = handleRef.current;
+				if (handle === null) return false;
+				handle.focus();
+				return true;
+			});
+		}, [textareaInputDisabled]);
 		const bootFrameDraftRef = useRef(false);
 		useLayoutEffect(() => {
 			let active = true;
@@ -303,7 +322,6 @@ export const LexicalChannelTextareaContent = observer(
 				editableRef.current.blur();
 			}
 			setIsFocused(false);
-			setIsInputAreaFocused(false);
 		}, [inputSuppressed]);
 		const showGifButton = Accessibility.showGifButton && RuntimeConfig.gifEnabled;
 		const showMemesButton = Accessibility.showMemesButton;
@@ -381,14 +399,13 @@ export const LexicalChannelTextareaContent = observer(
 			(emoji: FlatEmoji, shiftKey?: boolean): boolean => {
 				const didInsert = insertComposerEmoji(handleRef.current, emoji, {reactionShorthand: true});
 				if (didInsert && !shiftKey) {
-					ExpressionPicker.close();
-					PopoutCommands.close(`expression-picker-${channel.id}`);
+					ExpressionPicker.closeFor(channel.id);
 				}
 				return didInsert;
 			},
 			[channel.id],
 		);
-		const {sendMessage, sendOptimisticMessage} = useMessageSubmission({
+		const {sendMessage, sendOptimisticMessage, sendPoll} = useMessageSubmission({
 			accountKey,
 			channel,
 			referencedMessage,
@@ -425,6 +442,26 @@ export const LexicalChannelTextareaContent = observer(
 			},
 			[onSubmitOverride, sendOptimisticMessage],
 		);
+		const canCreatePolls =
+			PollsRollout.isActiveIn(channel.guildId) &&
+			onSubmitOverride == null &&
+			draftChannelId == null &&
+			POLL_CHANNEL_TYPES.has(channel.type) &&
+			!channel.isPersonalNotes() &&
+			(channel.isPrivate() || Permission.can(Permissions.SEND_POLLS, channel));
+		const handleCreatePoll = useCallback(() => {
+			ContextMenuCommands.close();
+			if (textareaInputDisabled) return;
+			ModalCommands.push(
+				modal(() => (
+					<CreatePollModal
+						channelId={channel.id}
+						onSubmit={sendPoll}
+						data-flx="channel.lexical-channel-textarea-content.handle-create-poll.create-poll-modal"
+					/>
+				)),
+			);
+		}, [channel.id, sendPoll, textareaInputDisabled]);
 		const sendMentionConfirmationEvent = useCallback((event: MentionConfirmationEvent) => {
 			setMentionConfirmationSnapshot((snapshot) => transitionMentionConfirmationSnapshot(snapshot, event));
 		}, []);
@@ -732,7 +769,7 @@ export const LexicalChannelTextareaContent = observer(
 			enabled: !textareaInputDisabled,
 			channelId: draftChannelId ?? channel.id,
 		});
-		const {expressionPickerOpen, setExpressionPickerOpen, handleExpressionPickerTabToggle, selectedTab} =
+		const {expressionPickerOpen, closeExpressionPicker, toggleExpressionPicker, selectedTab} =
 			useTextareaExpressionPicker({
 				channelId: channel.id,
 				onEmojiSelect: handleEmojiSelect,
@@ -898,16 +935,9 @@ export const LexicalChannelTextareaContent = observer(
 					event.stopPropagation();
 					return;
 				}
-				if (isInputAreaFocused && KeyboardMode.keyboardModeEnabled) {
-					event.preventDefault();
-					KeyboardMode.exitKeyboardMode();
-					return;
-				}
-				if (Accessibility.escapeExitsKeyboardMode) {
-					KeyboardMode.exitKeyboardMode();
-				}
+				KeyboardMode.exitKeyboardMode();
 			},
-			[channel.id, isInputAreaFocused, KeyboardMode.keyboardModeEnabled, Accessibility.escapeExitsKeyboardMode],
+			[channel.id],
 		);
 		const slotResolvers = useMemo<SlashSlotResolvers>(() => {
 			const guildId = channel.guildId;
@@ -981,7 +1011,7 @@ export const LexicalChannelTextareaContent = observer(
 				return false;
 			}
 			const message = Messages.getLastEditableMessage(channel.id);
-			if (!message) {
+			if (!message || !getMessagePermissions(message, channel)?.canEditMessage) {
 				return false;
 			}
 			MessageCommands.startEdit(channel.id, message.id, message.content);
@@ -1034,8 +1064,6 @@ export const LexicalChannelTextareaContent = observer(
 				if (editingMessageId && !mobileLayout.enabled) return false;
 				if (enterKeyboardMode) {
 					KeyboardMode.enterKeyboardMode(true);
-				} else {
-					KeyboardMode.exitKeyboardMode();
 				}
 				const handle = handleRef.current;
 				if (handle !== null) {
@@ -1153,6 +1181,7 @@ export const LexicalChannelTextareaContent = observer(
 							canSendMessages={!textareaInputDisabled}
 							textareaValue={value}
 							onUploadAsFile={handleUploadMessageAsFile}
+							onCreatePoll={canCreatePolls ? handleCreatePoll : undefined}
 							onSendVoiceMessage={
 								mobileLayout.enabled || draftChannelId != null
 									? undefined
@@ -1248,7 +1277,9 @@ export const LexicalChannelTextareaContent = observer(
 		const presentableTypingUsers = usePresentableTypingUsers(channel);
 		const isTypingStatusVisible = draftChannelId == null && !isAutocompleteVisible && presentableTypingUsers.length > 0;
 		const isSlowmodeIndicatorVisible = isSlowmodeEnabled;
-		const hasLeadingStatusContent = isMobileEditBarVisible || isReplyBarVisible || isSlashParamBarVisible;
+		const chatGiftSendOffer = getChatGiftSendOffer(channel.id);
+		const hasLeadingStatusContent =
+			isMobileEditBarVisible || isReplyBarVisible || isSlashParamBarVisible || chatGiftSendOffer !== null;
 		let shouldReplyMention = false;
 		if (replyingMessage !== null && replyingMessage !== undefined) {
 			shouldReplyMention = replyingMessage.mentioning;
@@ -1269,6 +1300,7 @@ export const LexicalChannelTextareaContent = observer(
 					shouldReplyMention={shouldReplyMention}
 					setShouldReplyMention={(mentioning) => MessageCommands.setReplyMentioning(channel.id, mentioning)}
 					channel={channel}
+					descriptionId={replyBarDescriptionId}
 					data-flx="channel.lexical-channel-textarea-content.reply-bar"
 				/>
 			);
@@ -1346,6 +1378,15 @@ export const LexicalChannelTextareaContent = observer(
 					)}
 					{hasLeadingStatusContent && (
 						<div className={wrapperStyles.composerActionStack} data-flx="channel.textarea.composer-action-stack">
+							{chatGiftSendOffer !== null && (
+								<div className={wrapperStyles.composerActionRow} data-flx="channel.textarea.chat-gift-send-action-row">
+									<ChatGiftSendBar
+										channel={channel}
+										offer={chatGiftSendOffer}
+										data-flx="channel.lexical-channel-textarea-content.chat-gift-send-bar"
+									/>
+								</div>
+							)}
 							{topBarContent !== null && (
 								<div className={wrapperStyles.composerActionRow} data-flx="channel.textarea.composer-action-row">
 									{topBarContent}
@@ -1442,6 +1483,9 @@ export const LexicalChannelTextareaContent = observer(
 										slotMenuActive={isSlotMenu}
 										autocompleteReferenceElement={containerRef.current}
 										autocompleteListboxId={autocompleteListId}
+										ariaDescribedBy={
+											referencedMessage !== null && !isMobileEditBarVisible ? replyBarDescriptionId : undefined
+										}
 										onAutocompleteSelect={handleSelect}
 										onChange={handleEditorChange}
 										onCursorMove={onCursorMove}
@@ -1451,13 +1495,11 @@ export const LexicalChannelTextareaContent = observer(
 										onFocus={() => {
 											ActiveComposer.focus(draftChannelId ?? channel.id);
 											setIsFocused(true);
-											setIsInputAreaFocused(true);
 											ChannelSearch.setInputFocused(channel.id, false);
 											onFocus?.();
 										}}
 										onBlur={() => {
 											setIsFocused(false);
-											setIsInputAreaFocused(false);
 										}}
 										onSlashCommandStateChange={setSlashCommandState}
 										data-flx="channel.lexical-channel-textarea-content.lexical-composer-input.editor-change"
@@ -1486,7 +1528,7 @@ export const LexicalChannelTextareaContent = observer(
 									hasAttachments={uploadAttachments.length > 0}
 									expressionPickerTriggerRef={expressionPickerTriggerRef}
 									invisibleExpressionPickerTriggerRef={invisibleExpressionPickerTriggerRef}
-									onExpressionPickerToggle={handleExpressionPickerTabToggle}
+									onExpressionPickerToggle={toggleExpressionPicker}
 									onSubmit={handleSubmit}
 									channelId={channel.id}
 									data-flx="channel.lexical-channel-textarea-content.textarea-buttons.submit"
@@ -1507,7 +1549,7 @@ export const LexicalChannelTextareaContent = observer(
 					<>
 						<ExpressionPickerSheet
 							isOpen={expressionPickerOpen}
-							onClose={() => setExpressionPickerOpen(false)}
+							onClose={closeExpressionPicker}
 							channelId={channel.id}
 							onEmojiSelect={handleEmojiSelect}
 							data-flx="channel.lexical-channel-textarea-content.expression-picker-sheet"
@@ -1517,6 +1559,7 @@ export const LexicalChannelTextareaContent = observer(
 							isOpen={mobilePlusSheetOpen}
 							onClose={handleCloseMobilePlusSheet}
 							onUploadFile={handleFileButtonClick}
+							onCreatePoll={canCreatePolls && !textareaInputDisabled ? handleCreatePoll : undefined}
 							textareaValue={value}
 							onUploadAsFile={handleUploadMessageAsFile}
 							data-flx="channel.lexical-channel-textarea-content.mobile-textarea-plus-bottom-sheet"

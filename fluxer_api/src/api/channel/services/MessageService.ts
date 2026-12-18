@@ -10,6 +10,8 @@ import {MessageEditService} from '@app/api/channel/services/message/MessageEditS
 import {MessageMentionService} from '@app/api/channel/services/message/MessageMentionService';
 import {MessageOperationsHelpers} from '@app/api/channel/services/message/MessageOperationsHelpers';
 import type {MessagePersistenceService} from '@app/api/channel/services/message/MessagePersistenceService';
+import {MessagePollBuilder} from '@app/api/channel/services/message/MessagePollBuilder';
+import {MessagePollService} from '@app/api/channel/services/message/MessagePollService';
 import {MessageProcessingService} from '@app/api/channel/services/message/MessageProcessingService';
 import {createMessageResponseDataService} from '@app/api/channel/services/message/MessageResponseDataService';
 import {MessageRetrievalService} from '@app/api/channel/services/message/MessageRetrievalService';
@@ -53,6 +55,7 @@ export class MessageService {
 	public readonly crosspostPropagation: CrosspostPropagation;
 	public readonly crosspost: MessageCrosspostService;
 	public readonly threadActivity: ThreadMessageActivity;
+	public readonly polls: MessagePollService;
 
 	constructor(
 		channelRepository: ChannelRepository,
@@ -139,6 +142,17 @@ export class MessageService {
 			messageWriteLock: this.writeLock,
 			crosspostPropagation: this.crosspostPropagation,
 			federationOutbox,
+			pollBuilder: new MessagePollBuilder(channelRepository, userRepository, guildRepository, limitConfigService),
+		});
+		this.polls = new MessagePollService({
+			channelRepository,
+			channelAuthService: this.channelAuth,
+			gatewayService,
+			snowflakeService,
+			workerService,
+			cacheService,
+			messageWriteLock: this.writeLock,
+			sendService: this.send,
 		});
 		this.edit = new MessageEditService({
 			channelRepository,

@@ -36,6 +36,7 @@ const FETCH_FAVORITE_MEME_CQL = FavoriteMemes.selectCql({
 });
 const FETCH_FAVORITE_MEMES_BY_USER_CQL = FavoriteMemes.selectCql({
 	where: FavoriteMemes.where.eq('user_id'),
+	orderBy: {col: 'meme_id', direction: 'DESC'},
 });
 const COUNT_FAVORITE_MEMES_CQL = FavoriteMemes.selectCountCql({
 	where: FavoriteMemes.where.eq('user_id'),
@@ -126,10 +127,6 @@ export class FavoriteMemeRepository {
 
 	async updatePlaceholder(userId: UserID, memeId: MemeID, placeholder: string): Promise<void> {
 		await fetchOne(FavoriteMemes.patchByPk({user_id: userId, meme_id: memeId}, {placeholder: Db.set(placeholder)}));
-	}
-
-	async updateNsfw(userId: UserID, memeId: MemeID, nsfw: boolean): Promise<void> {
-		await fetchOne(FavoriteMemes.patchByPk({user_id: userId, meme_id: memeId}, {nsfw: Db.set(nsfw)}));
 	}
 
 	async delete(userId: UserID, memeId: MemeID): Promise<void> {

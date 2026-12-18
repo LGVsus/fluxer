@@ -18,6 +18,10 @@ const message_type_default = 0
 
 const message_type_reply = 19
 
+const message_type_stage_start = 27
+
+pub const message_type_poll_result = 46
+
 const flag_suppress_notifications = 4096
 
 const max_guild_features = 64
@@ -104,6 +108,7 @@ pub type MessageData {
     attachments: List(Option(Media)),
     embeds: List(Option(Embed)),
     stickers: List(Option(String)),
+    poll_question: Option(String),
     snapshots: List(Option(Snapshot)),
     mention_channels: List(MentionChannel),
     nicks: Dict(Int, String),
@@ -149,21 +154,64 @@ pub type ParamsError {
 }
 
 pub fn validate(create: MessageCreate) -> Result(MessageCreate, ParamsError) {
+  let create = scope_poll_result(create)
   case create.recipients {
     [] -> Error(NoValidUsers)
     _ -> pushable(create.data) |> result.replace(create)
   }
 }
 
-fn pushable(data: MessageData) -> Result(Nil, ParamsError) {
-  case data.kind == message_type_default || data.kind == message_type_reply {
-    False -> Error(UnpushableMessageType(data.kind))
-    True ->
-      case suppresses_notifications(data) {
-        True -> Error(SuppressedNotifications)
-        False -> Ok(Nil)
-      }
+fn scope_poll_result(create: MessageCreate) -> MessageCreate {
+  case is_poll_result(create.data) {
+    False -> create
+    True -> {
+      let owner = poll_result_owner(create.data)
+      MessageCreate(
+        ..create,
+        author: 0,
+        recipients: list.filter(create.recipients, fn(user) {
+          Some(user) == owner
+        }),
+      )
+    }
   }
+}
+
+fn pushable(data: MessageData) -> Result(Nil, ParamsError) {
+  case
+    data.kind == message_type_default
+    || data.kind == message_type_reply
+    || is_stage_start_mentioning_everyone(data)
+    || is_poll_result(data),
+    suppresses_notifications(data)
+  {
+    False, _ -> Error(UnpushableMessageType(data.kind))
+    True, True -> Error(SuppressedNotifications)
+    True, False -> Ok(Nil)
+  }
+}
+
+pub fn is_stage_start(data: MessageData) -> Bool {
+  data.kind == message_type_stage_start
+}
+
+pub fn is_poll_result(data: MessageData) -> Bool {
+  data.kind == message_type_poll_result
+}
+
+pub fn poll_result_owner(data: MessageData) -> Option(Int) {
+  case is_poll_result(data), data.author.id {
+    True, Some(owner) ->
+      case set.contains(direct_mention_ids(data), owner) {
+        True -> Some(owner)
+        False -> None
+      }
+    _, _ -> None
+  }
+}
+
+fn is_stage_start_mentioning_everyone(data: MessageData) -> Bool {
+  is_stage_start(data) && data.mention_everyone
 }
 
 pub fn suppresses_notifications(data: MessageData) -> Bool {
@@ -226,7 +274,7 @@ pub fn mark_age_restricted(data: MessageData) -> MessageData {
 pub fn private_message(
   data: MessageData,
   recipient: UserId,
-  author: UserId,
+  author: Int,
   markdown: PreviewContext,
 ) -> Result(MessageCreate, ParamsError) {
   use channel <- result.try(option.to_result(data.channel_id, InvalidChannelId))
@@ -235,7 +283,7 @@ pub fn private_message(
     data:,
     recipients: [id.user_id_to_int(recipient)],
     guild: 0,
-    author: id.user_id_to_int(author),
+    author:,
     channel:,
     message:,
     guild_default_level: 0,
@@ -268,6 +316,7 @@ pub fn empty_data() -> MessageData {
     attachments: [],
     embeds: [],
     stickers: [],
+    poll_question: None,
     snapshots: [],
     mention_channels: [],
     nicks: dict.new(),
@@ -308,6 +357,11 @@ fn data_decoder() -> Decoder(MessageData) {
   use attachments <- decode.then(entries_field("attachments", media_decoder()))
   use embeds <- decode.then(entries_field("embeds", embed_decoder()))
   use stickers <- decode.then(stickers_field())
+  use poll_question <- decode.then(lenient(
+    "poll",
+    poll_question_decoder(),
+    None,
+  ))
   use snapshots <- decode.then(entries_field(
     "message_snapshots",
     snapshot_decoder(),
@@ -348,6 +402,7 @@ fn data_decoder() -> Decoder(MessageData) {
     attachments:,
     embeds:,
     stickers:,
+    poll_question:,
     snapshots:,
     mention_channels:,
     nicks: nested_nicks |> dict.merge(channel_nicks) |> dict.merge(nicks),
@@ -447,6 +502,10 @@ fn embed_field_decoder() -> Decoder(EmbedField) {
   use name <- decode.then(text_field("name"))
   use value <- decode.then(text_field("value"))
   decode.success(EmbedField(name:, value:))
+}
+
+fn poll_question_decoder() -> Decoder(Option(String)) {
+  decode.at(["question", "text"], decode.string) |> decode.map(Some)
 }
 
 fn stickers_field() -> Decoder(List(Option(String))) {

@@ -51,19 +51,19 @@ pub(super) async fn fetch_external_with_range(
     result
 }
 
-struct ExternalUpstream {
-    url: String,
-    response: reqwest::Response,
+pub(super) struct ExternalUpstream {
+    pub(super) url: String,
+    pub(super) response: reqwest::Response,
 }
 
-async fn send_external_request(
+pub(super) async fn send_external_request(
     app: &AppState,
     url: &str,
     method: Method,
     range: Option<ExternalRangeSelection<'_>>,
 ) -> Result<ExternalUpstream, ExternalFetchError> {
     let external_metrics = app.metrics.external();
-    let mut current_url = url.to_owned();
+    let mut current_url = public_net_policy::without_fragment(url).to_owned();
     let mut visited: Vec<String> = Vec::new();
     visited
         .try_reserve_exact(EXTERNAL_FETCH_REDIRECT_LIMIT + 1)
@@ -76,7 +76,11 @@ async fn send_external_request(
         visited.push(current_url.clone());
         if let Err(err) = public_net_policy::validate_url(&current_url) {
             warn!(?err, url = %public_net_policy::external_url_for_log(&current_url), "blocked external fetch");
-            external_metrics.blocked_url_attempts.inc();
+            if err == public_net_policy::Error::BlockedUrl {
+                external_metrics.blocked_url_attempts.inc();
+            } else {
+                external_metrics.rejected_url_attempts.inc();
+            }
             return Err(ExternalFetchError::BlockedUrl);
         }
         let mut outbound = app
@@ -90,7 +94,11 @@ async fn send_external_request(
             let err = err.without_url();
             if public_net_policy::is_pinned_dns_failure(&err) {
                 warn!(?err, url = %public_net_policy::external_url_for_log(&current_url), "blocked external fetch");
-                external_metrics.blocked_url_attempts.inc();
+                if public_net_policy::is_pinned_dns_blocked_address(&err) {
+                    external_metrics.blocked_url_attempts.inc();
+                } else {
+                    external_metrics.rejected_url_attempts.inc();
+                }
                 return ExternalFetchError::BlockedUrl;
             }
             warn!(url = %public_net_policy::external_url_for_log(&current_url), %err, "external send failed");
@@ -113,7 +121,7 @@ async fn send_external_request(
             current_url =
                 public_net_policy::resolve_redirect(&current_url, location).map_err(|err| {
                     warn!(url = %public_net_policy::external_url_for_log(&current_url), location = %public_net_policy::external_url_for_log(location), ?err, "redirect target blocked");
-                    external_metrics.blocked_url_attempts.inc();
+                    external_metrics.rejected_url_attempts.inc();
                     ExternalFetchError::BlockedUrl
                 })?;
             continue;
@@ -168,8 +176,13 @@ async fn fetch_external_inner(
     } = send_external_request(app, url, Method::GET, range).await?;
     let content_type = external_content_type(response.headers());
     let declared_length = validated_content_length(response.headers());
+    let limit = if mode.allows_streaming() {
+        constants::MAX_EXTERNAL_STREAM_BYTES
+    } else {
+        constants::MAX_MEDIA_PROXY_BYTES
+    };
     if let Some(len) = declared_length
-        && len > constants::MAX_MEDIA_PROXY_BYTES as u64
+        && len > limit as u64
     {
         warn!(url = %public_net_policy::external_url_for_log(&current_url), len, "external payload too large");
         return Err(ExternalFetchError::PayloadTooLarge);
@@ -177,12 +190,8 @@ async fn fetch_external_inner(
     let status = if response.status() == StatusCode::PARTIAL_CONTENT {
         let content_range =
             bounded_single_visible_header(response.headers(), &header::CONTENT_RANGE);
-        let Some(partial) = validate_external_partial(
-            range,
-            content_range,
-            declared_length,
-            constants::MAX_MEDIA_PROXY_BYTES,
-        ) else {
+        let Some(partial) = validate_external_partial(range, content_range, declared_length, limit)
+        else {
             warn!(url = %public_net_policy::external_url_for_log(&current_url), "invalid upstream partial response");
             external_metrics.fetch_failures.inc();
             return Err(ExternalFetchError::FetchFailed);
@@ -304,7 +313,10 @@ pub(super) async fn buffer_external_body(
     .await
 }
 
-fn bounded_single_visible_header<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
+pub(super) fn bounded_single_visible_header<'a>(
+    headers: &'a HeaderMap,
+    name: &HeaderName,
+) -> Option<&'a str> {
     let mut values = headers.get_all(name).iter();
     let value = values.next()?;
     if values.next().is_some() || value.as_bytes().len() > PUBLIC_MEDIA_MAX_HEADER_VALUE_BYTES {
@@ -313,7 +325,7 @@ fn bounded_single_visible_header<'a>(headers: &'a HeaderMap, name: &HeaderName) 
     value.to_str().ok()
 }
 
-fn validated_content_length(headers: &HeaderMap) -> Option<u64> {
+pub(super) fn validated_content_length(headers: &HeaderMap) -> Option<u64> {
     let mut values = headers.get_all(header::CONTENT_LENGTH).iter();
     let value = values.next()?;
     if values.next().is_some() || value.as_bytes().len() > PUBLIC_MEDIA_MAX_HEADER_VALUE_BYTES {

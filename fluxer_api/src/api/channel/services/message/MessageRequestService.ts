@@ -8,7 +8,7 @@ import type {CrosspostSourceService} from '@app/api/channel/services/message/Cro
 import type {MessageResponseDataService} from '@app/api/channel/services/message/MessageResponseDataService';
 import {carriesThreadArtifact, maskThreadArtifactsFor} from '@app/api/channel/services/message/ThreadMessageResponses';
 import {isPersonalNotesChannelId} from '@app/api/channel/services/PersonalNotesChannelRepair';
-import {isTainted, type ThreadViewer, viewerActive} from '@app/api/experiment/ChannelThreadsGate';
+import {isTainted, type ThreadViewer, userViewerActive} from '@app/api/experiment/ChannelThreadsGate';
 import type {RequestCache} from '@app/api/middleware/RequestCacheMiddleware';
 import type {User} from '@app/api/models/User';
 import {assertTierAllows, NO_TIER_CONTEXT} from '@app/api/user/AccountTier';
@@ -40,14 +40,16 @@ export class MessageRequestService {
 			around?: MessageID;
 		};
 		requestCache: RequestCache;
+		includeSaved: boolean;
 	}): Promise<Array<MessageResponse>> {
 		const retrieval = this.channelService.messages.retrieval;
-		const {access, authChannel} = await retrieval.getResponseAccess({
+		const {access: readAccess, authChannel} = await retrieval.getResponseAccess({
 			viewer: params.viewer,
 			userId: params.userId,
 			channelId: params.channelId,
 			access: 'visitor_read',
 		});
+		const access = {...readAccess, includeSaved: params.includeSaved};
 		if (authChannel.channel.isThreadOnly()) throw new InvalidChannelTypeError();
 		const request = {
 			userId: params.userId,
@@ -78,7 +80,7 @@ export class MessageRequestService {
 		guildId: GuildID | null,
 		responses: Array<MessageResponse>,
 	): Promise<boolean> {
-		if (guildId === null || viewerActive(viewer, guildId)) return false;
+		if (guildId === null || userViewerActive(viewer)) return false;
 		if (!responses.some(carriesThreadArtifact)) return false;
 		return isTainted(guildId);
 	}
@@ -96,6 +98,7 @@ export class MessageRequestService {
 			};
 		}>;
 		requestCache: RequestCache;
+		includeSaved: boolean;
 	}): Promise<BulkMessageFetchResponse> {
 		const channels = await mapWithConcurrency(params.requests, 4, async (request) => ({
 			channel_id: request.channelId.toString(),
@@ -105,6 +108,7 @@ export class MessageRequestService {
 				channelId: request.channelId,
 				query: request.query,
 				requestCache: params.requestCache,
+				includeSaved: params.includeSaved,
 			}),
 		}));
 		return {channels};
@@ -116,15 +120,17 @@ export class MessageRequestService {
 		channelId: ChannelID;
 		messageId: MessageID;
 		requestCache: RequestCache;
+		includeSaved?: boolean;
 	}): Promise<MessageResponse> {
 		const retrieval = this.channelService.messages.retrieval;
-		const {access, authChannel} = await retrieval.getResponseAccess({
+		const {access: readAccess, authChannel} = await retrieval.getResponseAccess({
 			viewer: params.viewer,
 			userId: params.userId,
 			channelId: params.channelId,
 			messageId: params.messageId,
 			access: 'visitor_read',
 		});
+		const access = {...readAccess, includeSaved: params.includeSaved};
 		const starter = await retrieval.threadResponses.getStarter({
 			viewer: params.viewer,
 			userId: params.userId,
@@ -236,6 +242,34 @@ export class MessageRequestService {
 			requestCache: params.requestCache,
 		});
 		return shaped ?? response;
+	}
+
+	async endPoll(params: {
+		userId: UserID;
+		viewer: ThreadViewer;
+		channelId: ChannelID;
+		messageId: MessageID;
+		requestCache: RequestCache;
+	}): Promise<MessageResponse> {
+		const {message, authChannel} = await this.channelService.messages.polls.endPoll(params);
+		const retrieval = this.channelService.messages.retrieval;
+		const access = await retrieval.getResponseAccessContext({
+			viewer: params.viewer,
+			userId: params.userId,
+			channelId: params.channelId,
+			messageId: message.id,
+			authChannel,
+		});
+		const response = await this.responseDataService.buildMessage({userId: params.userId, message, access});
+		const [visible] = await retrieval.threadResponses.shape({
+			viewer: params.viewer,
+			userId: params.userId,
+			authChannel,
+			access,
+			responses: [response],
+			requestCache: params.requestCache,
+		});
+		return visible ?? response;
 	}
 
 	async validateForumStarter(params: {

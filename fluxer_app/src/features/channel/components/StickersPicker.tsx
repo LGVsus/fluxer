@@ -34,7 +34,6 @@ import {VirtualRowWrapper} from '@app/features/channel/components/sticker_picker
 import Channels from '@app/features/channel/state/Channels';
 import {useStickerAnimation} from '@app/features/emoji/hooks/useStickerAnimation';
 import Sticker from '@app/features/emoji/state/EmojiSticker';
-import StickerPicker from '@app/features/emoji/state/StickerPicker';
 import {ExpressionPickerHeaderPortal} from '@app/features/expressions/components/popouts/ExpressionPickerPopout';
 import type {GuildSticker} from '@app/features/expressions/models/GuildSticker';
 import {
@@ -136,8 +135,8 @@ export const StickersPicker = observer(
 			}
 			previousGridColumnsRef.current = gridColumns;
 			setHoveredSticker(null);
-			setSelectedRow(-1);
-			setSelectedColumn(-1);
+			setSelectedRow(0);
+			setSelectedColumn(0);
 			setShouldScrollOnSelection(false);
 		}, [gridColumns]);
 		const pickerRows = useVirtualRows(
@@ -212,7 +211,7 @@ export const StickersPicker = observer(
 			listMetrics,
 			leadRows: 2,
 			zoomLevel,
-			renderedCount: renderedStickers.length,
+			defaultSelectionKey: searchTerm,
 		});
 
 		const handleStickerSelect = useCallback(
@@ -221,7 +220,6 @@ export const StickersPicker = observer(
 				if (!availability.canUse) {
 					return;
 				}
-				StickerPicker.trackStickerUsage(sticker);
 				handleSelect(sticker, shiftKey);
 			},
 			[channel, handleSelect, i18n],

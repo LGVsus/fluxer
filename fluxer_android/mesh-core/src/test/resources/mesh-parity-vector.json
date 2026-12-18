@@ -1,0 +1,95 @@
+{
+  "ed25519PrivateKey": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+  "ed25519PublicKey": "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+  "nodeId": "node_65b60673d6ed884bf01c2c222d82ada0",
+  "signatureFixture": {
+    "bytes": "bWVzaC1wYXJpdHktc2lnbmF0dXJlLWJ5dGVz",
+    "signature": "ed25519:DM4CkciTpV4PLIpUe3oOGsglH9IJgRKULWqmJo-IVhHnSZGE5zC6ONPQhWh4uGs_8QKObmwd2nNnuH-PlDBGBw"
+  },
+  "hchacha20Fixture": {
+    "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "output": "UeP_RaiVZ1xLM7RsZPSprOEQ0032os6rSGNyusvT7_Y"
+  },
+  "aeadFixture": {
+    "key": "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo",
+    "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX",
+    "nonceOut": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX",
+    "aad": "aad:mesh:v1",
+    "plaintext": "{\"type\":\"message.create\",\"content\":\"hola\"}",
+    "ciphertext": "UPD2CEKH4DjH-28mi3Hsb8NBt-OiDPhooldPP0AWU4j3trUrA-QBXaynSqe2uX0aT-LOdZK2LPMMLQ"
+  },
+  "groupKeyFixture": {
+    "groupKey": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI",
+    "keyId": "gk_425ed4e4a36b30ea21b90e21c712c649"
+  },
+  "wrapFixture": {
+    "groupKey": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI",
+    "aad": "sp_fixtureSpaceId1234567890:0",
+    "recipientPublicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+    "recipientPrivateKey": "ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A",
+    "envelope": {
+      "alg": "xchacha20poly1305",
+      "ephemeral_public_key": "KjvjfvOr-BTzt_cr6gXEPBAJHVnkIqkAs2Nz78m8liI",
+      "nonce": "KG597u5qMztaCUrIN1yMXww5Z0NXV4uE",
+      "ciphertext": "dnaq3X79bShg5acNPp_8_LxgwR1MPkLbVYdaNMW_yQlfPFKYAQIEWv6nBxC7aysf"
+    }
+  },
+  "eventFixture": {
+    "event": {
+      "v": 1,
+      "event_id": "01Jfixture0000000000000000",
+      "origin": "node_65b60673d6ed884bf01c2c222d82ada0",
+      "seq": 1,
+      "space_id": "sp_fixtureSpaceId1234567890",
+      "epoch": 0,
+      "occurred_at": "2026-12-16T12:00:00.000Z",
+      "prev_hash": null,
+      "cipher": {
+        "alg": "xchacha20poly1305",
+        "key_id": "gk_425ed4e4a36b30ea21b90e21c712c649",
+        "nonce": "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaX",
+        "ciphertext": "IdYmVqXdORcfIzFuJDPJhDkXlipzqSrsbtHrxUoKaoO6YvGkd3T_mr8whnArvhGSMQ470d_ZIrlDJs0XyEnfeuoFgjTzASPULdGFSQKgZwknyu9V6w0Q1RayQzOmBNCNH2MGP01dth79yS2TQXTp66koeTtxtY-OtcT4S6u9VUdx7vaopQBO6WdyJ2BZtq5MzE4Da6Kn_Mdc8WgL3AfWhKKYSLhcwxU7V7rZXIbniZwTYvoB073uDJga4mpitu7xRRTTeqsEwyKlR6fIBWp2O3RBhuXTHbFUXIHrN90oCMHCSU9CeP9mn2JnA2tub41DsE-8ElVGYTAEdT5UhdrJjVyapGs"
+      },
+      "signature": "ed25519:gj8ph3ZwfvbRpnG_gGkWZ45bKUWMB5brgWX5bi9rFTYwsyJ0SkLL22zOofkUbbWfcWTMN6d2UVEh9ePVy1aKBg"
+    },
+    "wireJson": "{\"cipher\":{\"alg\":\"xchacha20poly1305\",\"ciphertext\":\"IdYmVqXdORcfIzFuJDPJhDkXlipzqSrsbtHrxUoKaoO6YvGkd3T_mr8whnArvhGSMQ470d_ZIrlDJs0XyEnfeuoFgjTzASPULdGFSQKgZwknyu9V6w0Q1RayQzOmBNCNH2MGP01dth79yS2TQXTp66koeTtxtY-OtcT4S6u9VUdx7vaopQBO6WdyJ2BZtq5MzE4Da6Kn_Mdc8WgL3AfWhKKYSLhcwxU7V7rZXIbniZwTYvoB073uDJga4mpitu7xRRTTeqsEwyKlR6fIBWp2O3RBhuXTHbFUXIHrN90oCMHCSU9CeP9mn2JnA2tub41DsE-8ElVGYTAEdT5UhdrJjVyapGs\",\"key_id\":\"gk_425ed4e4a36b30ea21b90e21c712c649\",\"nonce\":\"gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaX\"},\"epoch\":0,\"event_id\":\"01Jfixture0000000000000000\",\"occurred_at\":\"2026-12-16T12:00:00.000Z\",\"origin\":\"node_65b60673d6ed884bf01c2c222d82ada0\",\"prev_hash\":null,\"seq\":1,\"signature\":\"ed25519:gj8ph3ZwfvbRpnG_gGkWZ45bKUWMB5brgWX5bi9rFTYwsyJ0SkLL22zOofkUbbWfcWTMN6d2UVEh9ePVy1aKBg\",\"space_id\":\"sp_fixtureSpaceId1234567890\",\"v\":1}",
+    "content": {
+      "type": "message.create",
+      "author": {
+        "user_id": "100000000000000001",
+        "device_id": "node_65b60673d6ed884bf01c2c222d82ada0"
+      },
+      "content": "hola malla privada",
+      "created_at": "2026-12-16T12:00:00.000Z",
+      "reply_to": null,
+      "tags": [
+        "z",
+        "a"
+      ],
+      "meta": {
+        "b": 2,
+        "a": 1
+      }
+    },
+    "contentCanonical": "{\"author\":{\"device_id\":\"node_65b60673d6ed884bf01c2c222d82ada0\",\"user_id\":\"100000000000000001\"},\"content\":\"hola malla privada\",\"created_at\":\"2026-12-16T12:00:00.000Z\",\"meta\":{\"a\":1,\"b\":2},\"reply_to\":null,\"tags\":[\"z\",\"a\"],\"type\":\"message.create\"}",
+    "groupKey": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI",
+    "groupKeyId": "gk_425ed4e4a36b30ea21b90e21c712c649",
+    "nonce": "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaX",
+    "spaceId": "sp_fixtureSpaceId1234567890",
+    "eventId": "01Jfixture0000000000000000",
+    "occurredAt": "2026-12-16T12:00:00.000Z",
+    "aad": "{\"cipher\":{\"alg\":\"xchacha20poly1305\",\"key_id\":\"gk_425ed4e4a36b30ea21b90e21c712c649\"},\"epoch\":0,\"event_id\":\"01Jfixture0000000000000000\",\"origin\":\"node_65b60673d6ed884bf01c2c222d82ada0\",\"seq\":1,\"space_id\":\"sp_fixtureSpaceId1234567890\",\"v\":1}",
+    "signingBytes": "{\"cipher\":{\"alg\":\"xchacha20poly1305\",\"ciphertext\":\"IdYmVqXdORcfIzFuJDPJhDkXlipzqSrsbtHrxUoKaoO6YvGkd3T_mr8whnArvhGSMQ470d_ZIrlDJs0XyEnfeuoFgjTzASPULdGFSQKgZwknyu9V6w0Q1RayQzOmBNCNH2MGP01dth79yS2TQXTp66koeTtxtY-OtcT4S6u9VUdx7vaopQBO6WdyJ2BZtq5MzE4Da6Kn_Mdc8WgL3AfWhKKYSLhcwxU7V7rZXIbniZwTYvoB073uDJga4mpitu7xRRTTeqsEwyKlR6fIBWp2O3RBhuXTHbFUXIHrN90oCMHCSU9CeP9mn2JnA2tub41DsE-8ElVGYTAEdT5UhdrJjVyapGs\",\"key_id\":\"gk_425ed4e4a36b30ea21b90e21c712c649\",\"nonce\":\"gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaX\"},\"epoch\":0,\"event_id\":\"01Jfixture0000000000000000\",\"occurred_at\":\"2026-12-16T12:00:00.000Z\",\"origin\":\"node_65b60673d6ed884bf01c2c222d82ada0\",\"prev_hash\":null,\"seq\":1,\"space_id\":\"sp_fixtureSpaceId1234567890\",\"v\":1}",
+    "hash": "sha256:3c912e70b381d3b10217e1342450fc688352ef65a5ea310b53dd51d108a0bd33",
+    "eventSigningBytes": "{\"cipher\":{\"alg\":\"xchacha20poly1305\",\"ciphertext\":\"IdYmVqXdORcfIzFuJDPJhDkXlipzqSrsbtHrxUoKaoO6YvGkd3T_mr8whnArvhGSMQ470d_ZIrlDJs0XyEnfeuoFgjTzASPULdGFSQKgZwknyu9V6w0Q1RayQzOmBNCNH2MGP01dth79yS2TQXTp66koeTtxtY-OtcT4S6u9VUdx7vaopQBO6WdyJ2BZtq5MzE4Da6Kn_Mdc8WgL3AfWhKKYSLhcwxU7V7rZXIbniZwTYvoB073uDJga4mpitu7xRRTTeqsEwyKlR6fIBWp2O3RBhuXTHbFUXIHrN90oCMHCSU9CeP9mn2JnA2tub41DsE-8ElVGYTAEdT5UhdrJjVyapGs\",\"key_id\":\"gk_425ed4e4a36b30ea21b90e21c712c649\",\"nonce\":\"gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaX\"},\"epoch\":0,\"event_id\":\"01Jfixture0000000000000000\",\"occurred_at\":\"2026-12-16T12:00:00.000Z\",\"origin\":\"node_65b60673d6ed884bf01c2c222d82ada0\",\"prev_hash\":null,\"seq\":1,\"space_id\":\"sp_fixtureSpaceId1234567890\",\"v\":1}"
+  },
+  "relayFixture": {
+    "method": "POST",
+    "path": "/relay/v2/pull",
+    "timestamp": "1797537600000",
+    "body": "{\"origin\":\"node_deadbeef\",\"after_seq\":0}",
+    "signingBytes": "POST\n/relay/v2/pull\n1797537600000\nb02f6cbac8a23ac4153ebfb4c7c1812e347cbee964361ddbf3b55eb0280289ef",
+    "signature": "ed25519:Ikus9nBjdKy1z0NiyD54uDenndvdqT_V1VaNA0TNZ301yxICMyrjJJOVj2Eat9zLbFf8Iu_wXU6RnI9jXvi1Bw"
+  }
+}

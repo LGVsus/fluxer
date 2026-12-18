@@ -48,7 +48,7 @@ import type {Message} from '@app/api/models/Message';
 import type {ThreadMember} from '@app/api/models/ThreadMember';
 import type {ThreadState} from '@app/api/models/ThreadState';
 import type {User} from '@app/api/models/User';
-import {deleteThreadSearchDocuments} from '@app/api/search/thread/ThreadSearchService';
+import {queueThreadSearchDocumentDeletion} from '@app/api/search/thread/ThreadSearchService';
 import {assertAccountNotLimited} from '@app/api/user/AccountLimit';
 import {AuditLogActionType} from '@fluxer/constants/src/AuditLogActionType';
 import {ChannelTypes, MessageReferenceTypes, MessageTypes, Permissions} from '@fluxer/constants/src/ChannelConstants';
@@ -354,7 +354,7 @@ export class ThreadCreationService {
 			parent.lastMessageId,
 		);
 		await this.ctx.archiveQueue.remove(view.state.guildId, view.channel.id);
-		await deleteThreadSearchDocuments([view.channel.id]);
+		queueThreadSearchDocumentDeletion([view.channel.id]);
 		const reverted = await this.ctx.channelRepository.channelData.findUnique(parent.id);
 		if (reverted) {
 			await dispatchChannelEvent({
@@ -513,6 +513,7 @@ export class ThreadCreationService {
 			voice_connection_limit: null,
 			rtc_region: null,
 			rtc_p2p: null,
+			moderators_see_anonymous_votes: null,
 			last_message_id: null,
 			last_pin_timestamp: null,
 			permission_overwrites: null,
@@ -589,10 +590,13 @@ export class ThreadCreationService {
 		if (!starter) {
 			return null;
 		}
-		const referenced = starter.referenced_message;
-		if (referenced?.thread) {
-			const {member: _member, ...thread} = referenced.thread;
-			starter.referenced_message = {...referenced, thread};
+		if (starter.referenced_message) {
+			const {reactions: _reactions, ...referenced} = starter.referenced_message;
+			if (referenced.thread) {
+				const {member: _member, ...thread} = referenced.thread;
+				referenced.thread = thread;
+			}
+			starter.referenced_message = referenced;
 		}
 		return {event: 'MESSAGE_CREATE', data: {...starter, channel_type: view.channel.type}};
 	}
@@ -622,6 +626,7 @@ export class ThreadCreationService {
 			mention_channels: null,
 			attachments: null,
 			embeds: null,
+			poll: null,
 			sticker_items: null,
 			message_reference: {
 				channel_id: view.channel.id,

@@ -23,6 +23,7 @@ import GuildMembers from '@app/features/member/state/GuildMembers';
 import {SafeMarkdown} from '@app/features/messaging/components/markdown';
 import {MarkdownContext} from '@app/features/messaging/components/markdown/renderers/RendererTypes';
 import Messages from '@app/features/messaging/state/MessagingMessages';
+import {getPollSummary} from '@app/features/messaging/utils/PollUtils';
 import {SystemMessageUtils} from '@app/features/messaging/utils/SystemMessageUtils';
 import ReadStates from '@app/features/read_state/state/ReadStates';
 import Relationships from '@app/features/relationship/state/Relationships';
@@ -57,6 +58,11 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 const YOU_DESCRIPTOR = msg({
 	message: 'You',
 	comment: 'First-person prefix used in DM list row preview when the current user is the message author.',
+});
+const AUTHOR_PREFIX_DESCRIPTOR = msg({
+	message: '{authorName}:',
+	comment:
+		'Name of the message author shown before a short message preview, followed by the message text. {authorName} is a display name or the translated word for You. Keep the punctuation your language uses between a name and a quoted message.',
 });
 const SENT_AN_ATTACHMENT_DESCRIPTOR = msg({
 	message: 'Sent an attachment',
@@ -101,17 +107,11 @@ interface DMListItemNameTextProps {
 function DMListItemNameText({displayName, dataFlx}: DMListItemNameTextProps) {
 	const nameRef = useRef<HTMLSpanElement>(null);
 	const isNameOverflowing = useTextOverflow(nameRef, {content: displayName, measureTextRange: true});
-	const content = (
-		<span ref={nameRef} className={styles.dmItemNameText} data-flx={dataFlx}>
-			{displayName}
-		</span>
-	);
-	if (!isNameOverflowing) {
-		return content;
-	}
 	return (
-		<Tooltip text={displayName} data-flx="channel.direct-message.dm-list-item.name-tooltip">
-			{content}
+		<Tooltip text={isNameOverflowing ? displayName : ''} data-flx="channel.direct-message.dm-list-item.name-tooltip">
+			<span ref={nameRef} className={styles.dmItemNameText} data-flx={dataFlx}>
+				{displayName}
+			</span>
 		</Tooltip>
 	);
 }
@@ -242,9 +242,10 @@ const ResolvedDMListItem = observer(function ResolvedDMListItem({
 	const getMessagePreview = (): React.ReactNode | null => {
 		if (!lastMessage) return null;
 		const isCurrentUser = lastMessage.author.id === currentUser?.id;
-		const authorPrefix = isCurrentUser
-			? `${i18n._(YOU_DESCRIPTOR)}: `
-			: `${NicknameUtils.getNickname(lastMessage.author, null, channel.id)}: `;
+		const authorName = isCurrentUser
+			? i18n._(YOU_DESCRIPTOR)
+			: NicknameUtils.getNickname(lastMessage.author, null, channel.id);
+		const authorPrefix = `${i18n._(AUTHOR_PREFIX_DESCRIPTOR, {authorName})} `;
 		if (lastMessage.type !== MessageTypes.DEFAULT && lastMessage.type !== MessageTypes.REPLY) {
 			const systemText = SystemMessageUtils.stringify(lastMessage, i18n);
 			if (systemText) {
@@ -272,6 +273,19 @@ const ResolvedDMListItem = observer(function ResolvedDMListItem({
 							}}
 							data-flx="channel.direct-message.dm-list-item.get-message-preview.safe-markdown"
 						/>
+					</span>
+				</>
+			);
+		}
+		if (lastMessage.poll) {
+			return (
+				<>
+					{authorPrefix}
+					<span
+						className={styles.dmItemSubtextItalic}
+						data-flx="channel.direct-message.dm-list-item.get-message-preview.dm-item-subtext-italic--poll"
+					>
+						{getPollSummary(i18n, lastMessage.poll, channel.id)}
 					</span>
 				</>
 			);

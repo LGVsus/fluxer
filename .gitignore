@@ -1,14 +1,10 @@
-# Files that only exist on your machine, such as editor or tool settings, do not belong here.
-# Ignore them in your own clone with .git/info/exclude, or for every repository with a global
-# ignore file set by `git config --global core.excludesFile ~/.gitignore_global`.
-# Neither is committed, so this file only lists what the project itself creates.
-
 **/.env
 **/.env.*.local
 **/.env.local
 /config/env/local.env
 
 /.direnv/
+/.envrc
 /.fluxer/
 /.pnpm-store/
 
@@ -17,7 +13,6 @@
 **/.cache/
 **/.swc/
 **/__pycache__/
-**/_build/
 **/coverage/
 **/dist/
 !/tools/dist/
@@ -36,13 +31,14 @@
 /fluxer_gateway/build/
 /fluxer_gateway/bouncer/build/
 /fluxer_gateway/bouncer_proto/build/
+/fluxer_gateway/lint/build/
 /fluxer_gateway/priv/
 /fluxer_static/desktop/spellcheck/dictionaries/*/*
 !/fluxer_static/desktop/spellcheck/dictionaries/dictionary-et@2.0.0/LICENSE
 !/fluxer_static/desktop/spellcheck/dictionaries/dictionary-eu@4.0.0/LICENSE
 
-/packages/markdown_parser/rust/fuzz/artifacts/
-/packages/markdown_parser/rust/fuzz/corpus/
+/fluxer_common/js/fluxer-markdown-parser/rust/fuzz/artifacts/
+/fluxer_common/js/fluxer-markdown-parser/rust/fuzz/corpus/
 
 /app-dist-output/
 /artifacts/

@@ -58,7 +58,9 @@ import type {
 	VoiceBackgroundMediaCacheResult,
 	VoiceBackgroundMediaReadResult,
 } from '@fluxer/desktop_ipc/src/DesktopBridgeTypes';
+import type {DesktopFavoritesCopiesAPI} from '@fluxer/desktop_ipc/src/FavoritesCopiesContract';
 import type {NativeGatewayTransportAPI} from '@fluxer/desktop_ipc/src/GatewayTransportContract';
+import type {DesktopInstanceCertificateAPI} from '@fluxer/desktop_ipc/src/InstanceCertificateContract';
 import type {DesktopKnownInstanceStorageAPI} from '@fluxer/desktop_ipc/src/KnownInstanceContract';
 import type {DesktopLegacyHarvest} from '@fluxer/desktop_ipc/src/LegacyHarvestContract';
 import type {DesktopLocalAppUploadProgress} from '@fluxer/desktop_ipc/src/LocalAppRouteContract';
@@ -98,10 +100,17 @@ export interface DesktopInfo {
 	portable: boolean;
 	flatpak: boolean;
 	flatpakAppId: string | null;
+	shellUpdates?: 'app' | 'download' | 'package-manager';
 	chromiumRuntime: ChromiumRuntimeInfo;
 }
 
 export type MonochromeTrayIconTone = 'auto' | 'white' | 'black';
+
+export interface LinuxAppMenuEntryState {
+	available: boolean;
+	enabled: boolean;
+	prompt: boolean;
+}
 
 export interface DesktopWindowBehaviorSettings {
 	showTrayIcon: boolean;
@@ -297,6 +306,7 @@ export interface ElectronAPI {
 	cacheVoiceBackgroundMedia?(options: VoiceBackgroundMediaCacheRequest): Promise<VoiceBackgroundMediaCacheResult>;
 	readVoiceBackgroundMedia?(id: string): Promise<VoiceBackgroundMediaReadResult | null>;
 	deleteVoiceBackgroundMedia?(id: string): Promise<void>;
+	favoritesCopies?: DesktopFavoritesCopiesAPI;
 	getDesktopTroubleshootingSettings?(): Promise<DesktopTroubleshootingSettings>;
 	setDesktopDisableHardwareAcceleration?(
 		options: SetDesktopTroubleshootingDisableHardwareAccelerationOptions,
@@ -323,6 +333,9 @@ export interface ElectronAPI {
 	autostartIsEnabled(): Promise<boolean>;
 	autostartIsInitialized(): Promise<boolean>;
 	autostartMarkInitialized(): Promise<void>;
+	linuxAppMenuEntryGet?(): Promise<LinuxAppMenuEntryState>;
+	linuxAppMenuEntrySet?(enabled: boolean): Promise<LinuxAppMenuEntryState>;
+	linuxAppMenuEntryDismissPrompt?(): Promise<void>;
 	globalKeyHookStart(): Promise<boolean>;
 	globalKeyHookStop(): Promise<void>;
 	globalKeyHookRegister?(options: GlobalKeyHookRegisterOptions): Promise<void>;
@@ -384,6 +397,8 @@ export interface ElectronAPI {
 	onWindowLiveResizeChange?(callback: (isResizing: boolean) => void): () => void;
 	onWindowMaximizeChange?(callback: (isMaximized: boolean) => void): () => void;
 	windowIsMaximized?(): Promise<boolean>;
+	windowIsShown?(): Promise<boolean>;
+	onWindowShownChange?(callback: (shown: boolean) => void): () => void;
 	popoutSetAlwaysOnTop?(key: string, flag: boolean): Promise<boolean>;
 	popoutFocus?(key: string): Promise<boolean>;
 	cssEditorWindow?: true;
@@ -401,6 +416,7 @@ export interface ElectronAPI {
 	downloadDismiss?(id: string): void;
 	downloadsClear?(): void;
 	passkeyIsSupported?(): Promise<boolean>;
+	passkeySupportsPhone?(): Promise<boolean>;
 	passkeyRegister?(
 		options: unknown,
 		requestContext?: {pin?: string; instanceKey?: string},
@@ -420,6 +436,7 @@ export interface ElectronAPI {
 	otherPlatformTemplate?: OtherPlatformTemplateAPI;
 	voiceEngine?: VoiceEngineV2BridgeHardwareEncoderApi;
 	desktopRuntimeConfig?: DesktopRuntimeConfigAPI;
+	desktopInstanceCertificates?: DesktopInstanceCertificateAPI;
 	desktopLegacyHarvest?: DesktopLegacyHarvestAPI;
 	desktopModules?: DesktopModuleAPI;
 	desktopUpdate?: DesktopUpdateAPI;

@@ -14,7 +14,6 @@ import type {ReactionEmoji} from '@app/features/messaging/utils/ReactionUtils';
 import SelectedChannel from '@app/features/navigation/state/SelectedChannel';
 import SelectedGuild from '@app/features/navigation/state/SelectedGuild';
 import {AccountScopedWork} from '@app/features/platform/state/AccountScopedWork';
-import Relationships from '@app/features/relationship/state/Relationships';
 import Dimension from '@app/features/ui/state/Dimension';
 import Users from '@app/features/user/state/Users';
 import {FAVORITES_GUILD_ID, ME} from '@fluxer/constants/src/AppConstants';
@@ -325,14 +324,6 @@ class Messages {
 			return null;
 		}
 		return {messages, older: deferred.older, hasMoreBefore: deferred.hasMoreBefore, tops: deferred.tops};
-	}
-
-	hasBootReconciliation(): boolean {
-		return this.bootRequests.size > 0;
-	}
-
-	async whenBootChannelsReconciled(): Promise<void> {
-		await Promise.all(this.bootRequests.values());
 	}
 
 	refreshBootChannel(channelId: string): Promise<unknown> {
@@ -652,7 +643,8 @@ class Messages {
 				message.isCurrentUserAuthor() &&
 				message.state === MessageStates.SENT &&
 				message.isUserMessage() &&
-				!message.messageSnapshots
+				!message.messageSnapshots &&
+				message.poll === null
 			);
 		});
 	}
@@ -1117,6 +1109,15 @@ class Messages {
 		return false;
 	}
 
+	handleLocalMessage(action: {channelId: string; message: WireMessage}): boolean {
+		const existing = ChannelMessages.get(action.channelId);
+		if (!existing?.ready || this.seededAnchors.has(action.channelId)) return false;
+		const updated = existing.applyIncomingMessage(action.message, Dimension.channelPinnedToEnd(action.channelId));
+		this.commitMessages(updated);
+		this.notifyChange();
+		return true;
+	}
+
 	handleSendFailed(action: {channelId: string; nonce: string}): boolean {
 		const existing = ChannelMessages.get(action.channelId);
 		if (!existing?.has(action.nonce)) return false;
@@ -1255,22 +1256,6 @@ class Messages {
 		return false;
 	}
 
-	handleRelationshipUpdate(): boolean {
-		let hasChanges = false;
-		ChannelMessages.forEach((messages) => {
-			const next = messages.patchMatching(
-				(message) => message.blocked !== Relationships.isBlocked(message.author.id),
-				(message) => message.withUpdates({blocked: Relationships.isBlocked(message.author.id)}),
-			);
-			if (next !== null) {
-				this.commitMessages(next);
-				hasChanges = true;
-			}
-		});
-		if (hasChanges) this.notifyChange();
-		return false;
-	}
-
 	handleMessageReveal(action: {channelId: string; messageId: string | null}): boolean {
 		const messages = ChannelMessages.getOrCreate(action.channelId);
 		this.commitMessages(messages.withPatch({unblurredMessageId: action.messageId}));
@@ -1306,6 +1291,15 @@ class Messages {
 		const currentUser = Users.getCurrentUser();
 		const isCurrentUser = currentUser?.id === action.userId;
 		if (action.optimistic && !isCurrentUser) return false;
+		const updated = existing.update(action.messageId, (message) => message.withUpdates({}));
+		this.commitMessages(updated);
+		this.notifyChange();
+		return true;
+	}
+
+	handlePollVote(action: {channelId: string; messageId: string}): boolean {
+		const existing = ChannelMessages.get(action.channelId);
+		if (!existing) return false;
 		const updated = existing.update(action.messageId, (message) => message.withUpdates({}));
 		this.commitMessages(updated);
 		this.notifyChange();
