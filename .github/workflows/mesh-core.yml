@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - main
+      - federation-upstream
     paths:
       - 'fluxer_android/**'
       - '.github/workflows/mesh-core.yml'
