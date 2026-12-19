@@ -90,6 +90,31 @@ describe('MeshEvent envelope', () => {
 		expect(wire).not.toContain('author');
 	});
 
+	it('accepts encrypted attachment chunks', () => {
+		const content = {
+			type: 'attachment.chunk' as const,
+			author: MESSAGE_CONTENT.author,
+			attachment_id: 'att_0123456789abcdef',
+			message_event_id: 'EVENT_ONE',
+			chunk_index: 0,
+			data: 'AQID',
+			created_at: NOW.toISOString(),
+		};
+		const event = createMeshEvent({
+			eventId: createMeshEventId(),
+			origin: NODE_A.nodeId,
+			seq: 1,
+			spaceId: SPACE_ID,
+			epoch: 0,
+			occurredAt: NOW,
+			content,
+			groupKey: GROUP_KEY,
+			sign: (bytes) => signMeshBytes(bytes, NODE_A.privateKey),
+		});
+
+		expect(decryptMeshEventContent(event, GROUP_KEY)).toEqual(content);
+	});
+
 	it('rejects a different signer and tampered envelopes', () => {
 		const event = buildEvent();
 

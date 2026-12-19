@@ -32,6 +32,7 @@ export type MeshEventContentType =
 	| 'message.create'
 	| 'message.edit'
 	| 'message.delete'
+	| 'attachment.chunk'
 	| 'group.invite'
 	| 'group.member.add'
 	| 'group.member.remove'
@@ -147,6 +148,7 @@ export function isMeshEventContentType(value: unknown): value is MeshEventConten
 		value === 'message.create' ||
 		value === 'message.edit' ||
 		value === 'message.delete' ||
+		value === 'attachment.chunk' ||
 		value === 'group.invite' ||
 		value === 'group.member.add' ||
 		value === 'group.member.remove' ||

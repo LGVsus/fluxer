@@ -165,8 +165,11 @@ Tipos mínimos para la primera etapa:
 - `group.key.envelope`, `group.key.rotate`
 - `group.meta.update`
 
-En una segunda etapa se añaden controles de guild/canal y adjuntos; los adjuntos
-deben usar cifrado por objeto y quedar fuera del MVP de malla.
+En la implementación actual los adjuntos viajan como metadatos en
+`message.create` y como eventos `attachment.chunk` cifrados con la clave del
+espacio. El cifrado por objeto y el almacenamiento fuera del log siguen siendo
+una optimización pendiente para adjuntos grandes o de larga retención; también
+faltan controles de guild/canal.
 
 ### 4.3 Orden y convergencia
 
@@ -180,6 +183,26 @@ No hay un orden total global. La convergencia se apoya en:
 
 Un nodo puede estar días offline y recuperar eventos al volver; no se depende de
 que el emisor esté conectado en ese momento.
+
+### 4.4 Mini-sync incremental
+
+El nodo puede ejecutar un `mini-sync` de recepción para ponerse al día sin
+proyectar adjuntos:
+
+- parte de los cursores locales por origen y aplica eventos nuevos de mensajes,
+  ediciones, borrados, invitaciones y controles de grupo;
+- los eventos `attachment.chunk` se guardan cifrados en el inbox local y se
+  cuentan como diferidos, sin descifrar el chunk ni incorporarlo al mensaje;
+- el cursor avanza y se confirma el relay para no bloquear mensajes posteriores;
+- una sincronización completa posterior drena el inbox diferido y aplica los
+  chunks antes de exponer los bytes;
+- el `mini-sync` no publica el outbox; el sellado/seeding de eventos locales
+  sigue siendo responsabilidad de la sincronización normal.
+
+Como el relay es ciego y no inspecciona el tipo de contenido, el nodo todavía
+descarga los sobres de chunks para conocer su tipo. Evitar esa transferencia
+requiere metadatos de enrutamiento exteriores o almacenamiento de objetos, que
+queda fuera de esta implementación.
 
 ## 5. Relay central v2
 
@@ -247,6 +270,11 @@ La primera implementación de relay v2 vive en `fluxer_api/src/api/federation/re
 - La compactación por ACK de todos los nodos y la migración de registro a
   invitaciones firmadas quedan para fases posteriores; por ahora la retención
   es la política de borrado efectiva.
+- El presupuesto operativo del relay central es de aproximadamente 40 GB. Las
+  cuotas por nodo/espacio, los límites de adjunto y la retención deben
+  configurarse para que el agregado no supere ese espacio; un usuario activo
+  puede reenviar eventos para renovar su permanencia, y los eventos sin ningún
+  seeder vencen según la fecha de retención.
 
 ### 5.3 Despertar de nodos móviles
 
@@ -415,8 +443,9 @@ autenticados. Si la web necesita datos que solo están en el relay, su nodo
    agregador.
 5. **Web y E2EE:** confirmar si la web acepta que su servidor descifre o si se
    exige siempre puente local.
-6. **Adjuntos y medios:** quedan fuera de esta primera fase; necesitarán cifrado
-   por objeto y una política de retención propia.
+6. **Adjuntos y medios:** la primera implementación usa chunks en el log y el
+   `mini-sync` los difiere; el presupuesto de ~40 GB del relay y la retención
+   hacen recomendable migrar a cifrado por objeto con política propia.
 7. **Push:** FCM frente a UnifiedPush y qué metadatos mínimos acepta el
    operador del relay.
 

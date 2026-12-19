@@ -30,8 +30,10 @@ private val NODE_ID_PATTERN = Regex("^node_[0-9a-f]{32}$")
 
 private val ED25519_SPKI_PREFIX = hexToBytes("302a300506032b6570032100")
 private val ED25519_PKCS8_PREFIX = hexToBytes("302e020100300506032b657004220420")
+private val ED25519_PKCS8_V2_PREFIX = hexToBytes("3051020101300506032b657004220420")
 private val X25519_SPKI_PREFIX = hexToBytes("302a300506032b656e032100")
 private val X25519_PKCS8_PREFIX = hexToBytes("302e020100300506032b656e04220420")
+private val X25519_PKCS8_V2_PREFIX = hexToBytes("3051020101300506032b656e04220420")
 private val GROUP_KEY_WRAP_INFO = "fluxer-mesh-group-key-v1".toByteArray(Charsets.UTF_8)
 private val X25519_BASEPOINT = ByteArray(32).also { it[0] = 9 }
 
@@ -103,6 +105,20 @@ private fun stripPrefix(encoded: ByteArray, prefix: ByteArray, label: String): B
 	return encoded.copyOfRange(prefix.size, encoded.size)
 }
 
+private fun stripPrivateKeyPrefix(
+	encoded: ByteArray,
+	v1Prefix: ByteArray,
+	v2Prefix: ByteArray,
+	label: String,
+): ByteArray {
+	val prefix = when {
+		encoded.size == v1Prefix.size + 32 && v1Prefix.indices.all { encoded[it] == v1Prefix[it] } -> v1Prefix
+		encoded.size >= v2Prefix.size + 32 && v2Prefix.indices.all { encoded[it] == v2Prefix[it] } -> v2Prefix
+		else -> throw MeshCryptoException("invalid_key", "$label is not a raw key")
+	}
+	return encoded.copyOfRange(prefix.size, prefix.size + 32)
+}
+
 fun deriveMeshNodeId(publicKey: PublicKey): String {
 	val raw = decodeBase64Url(exportMeshSigningPublicKey(publicKey))
 		?: throw MeshCryptoException("invalid_key", "Invalid Ed25519 public key")
@@ -126,7 +142,14 @@ fun exportMeshSigningPublicKey(publicKey: PublicKey): String =
 	encodeBase64Url(stripPrefix(publicKey.encoded, ED25519_SPKI_PREFIX, "Ed25519 public key"))
 
 fun exportMeshSigningPrivateKey(privateKey: PrivateKey): String =
-	encodeBase64Url(stripPrefix(privateKey.encoded, ED25519_PKCS8_PREFIX, "Ed25519 private key"))
+	encodeBase64Url(
+		stripPrivateKeyPrefix(
+			privateKey.encoded,
+			ED25519_PKCS8_PREFIX,
+			ED25519_PKCS8_V2_PREFIX,
+			"Ed25519 private key",
+		),
+	)
 
 fun importMeshSigningPublicKey(value: String): PublicKey {
 	val raw = decodeBase64Url(value.trim())
@@ -177,7 +200,14 @@ fun exportMeshEncryptionPublicKey(publicKey: PublicKey): String =
 	encodeBase64Url(stripPrefix(publicKey.encoded, X25519_SPKI_PREFIX, "X25519 public key"))
 
 fun exportMeshEncryptionPrivateKey(privateKey: PrivateKey): String =
-	encodeBase64Url(stripPrefix(privateKey.encoded, X25519_PKCS8_PREFIX, "X25519 private key"))
+	encodeBase64Url(
+		stripPrivateKeyPrefix(
+			privateKey.encoded,
+			X25519_PKCS8_PREFIX,
+			X25519_PKCS8_V2_PREFIX,
+			"X25519 private key",
+		),
+	)
 
 fun importMeshEncryptionPublicKey(value: String): PublicKey {
 	val raw = decodeBase64Url(value.trim())
