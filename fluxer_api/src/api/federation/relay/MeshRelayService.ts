@@ -10,9 +10,11 @@ import {
 	verifyMeshBytes,
 } from '@app/api/federation/mesh/MeshCrypto';
 import {
+	isMeshStream,
 	isValidMeshSpaceId,
 	meshEventHash,
 	parseMeshEvent,
+	type MeshStream,
 	type SignedMeshEvent,
 	verifyMeshEvent,
 } from '@app/api/federation/mesh/MeshEvent';
@@ -25,6 +27,12 @@ import type {
 	MeshRelayNodeStatus,
 } from '@app/api/database/types/MeshRelayTypes';
 import {buildRelayRequestSigningBytes} from '@app/api/federation/relay/RelayAuth';
+import {
+	MESH_SIGNAL_DEFAULT_MAX_WAIT_MS,
+	MESH_SIGNAL_DEFAULT_POLL_LIMIT,
+	MeshSignalMailbox,
+	type MeshSignal,
+} from '@app/api/federation/relay/MeshSignalMailbox';
 
 const TIMESTAMP_PATTERN = /^\d{1,16}$/;
 const INITIAL_SEQ = -1n;
@@ -39,6 +47,7 @@ export interface MeshRelayServiceDeps {
 	repository: IMeshRelayRepository;
 	logger?: MeshRelayLogger;
 	now?: () => Date;
+	signalMailbox?: MeshSignalMailbox;
 }
 
 export interface MeshRelayAuthHeaders {
@@ -72,11 +81,26 @@ export interface MeshRelayPullRequest {
 	afterSeq: number;
 	limit?: number;
 	spaceId?: string;
+	stream?: MeshStream;
 }
 
 export type MeshRelayPullResult =
 	| {ok: true; events: Array<SignedMeshEvent>; nextSeq: number; hasMore: boolean}
 	| MeshRelayFailure;
+
+export interface MeshRelaySignalSendRequest {
+	to: unknown;
+	payload: unknown;
+}
+
+export interface MeshRelaySignalPollRequest {
+	limit?: unknown;
+	waitMs?: unknown;
+}
+
+export type MeshRelaySignalSendResult = {ok: true} | MeshRelayFailure;
+
+export type MeshRelaySignalPollResult = {ok: true; signals: Array<MeshSignal>} | MeshRelayFailure;
 
 export type MeshRelayAckResult = {ok: true; ackedSeq: number} | MeshRelayFailure;
 
@@ -154,10 +178,12 @@ function parseRegistrationInput(
 export class MeshRelayService {
 	private readonly logger: MeshRelayLogger | undefined;
 	private readonly now: () => Date;
+	private readonly signals: MeshSignalMailbox;
 
 	constructor(private readonly deps: MeshRelayServiceDeps) {
 		this.logger = deps.logger;
 		this.now = deps.now ?? (() => new Date());
+		this.signals = deps.signalMailbox ?? new MeshSignalMailbox({now: () => this.now().getTime()});
 	}
 
 	private get config(): MeshRelayConfig {
@@ -302,6 +328,7 @@ export class MeshRelayService {
 			seq,
 			event_id: signedEvent.event_id,
 			space_id: signedEvent.space_id,
+			stream: signedEvent.stream,
 			epoch: signedEvent.epoch,
 			envelope,
 			envelope_hash: envelopeHash,
@@ -341,8 +368,9 @@ export class MeshRelayService {
 		afterSeq: number,
 		limit: number,
 		spaceId: string | undefined,
+		stream: MeshStream | undefined,
 	): Promise<MeshRelayPullPage> {
-		if (spaceId === undefined) {
+		if (spaceId === undefined && stream === undefined) {
 			const rows = await this.repository.listEventsAfter(origin, BigInt(afterSeq), limit + 1);
 			const hasMore = rows.length > limit;
 			const page = hasMore ? rows.slice(0, limit) : rows;
@@ -368,7 +396,8 @@ export class MeshRelayService {
 				const seq = Number(row.seq);
 				cursor = seq;
 				lastScanned = seq;
-				if (row.space_id !== spaceId) continue;
+				if (spaceId !== undefined && row.space_id !== spaceId) continue;
+				if (stream !== undefined && (row.stream ?? this.eventFromRow(row).stream) !== stream) continue;
 				collected.push(this.eventFromRow(row));
 				if (collected.length > limit) break;
 			}
@@ -399,18 +428,66 @@ export class MeshRelayService {
 		if (request.spaceId !== undefined && !isValidMeshSpaceId(request.spaceId)) {
 			return failed(400, 'invalid_space_id');
 		}
+		if (request.stream !== undefined && !isMeshStream(request.stream)) {
+			return failed(400, 'invalid_stream');
+		}
 		const origin = await this.resolveNode(request.origin);
 		if (!origin) return failed(400, 'unknown_origin');
 		const limit = Math.min(request.limit ?? this.config.pullLimit, this.config.pullLimit);
 		let page: MeshRelayPullPage;
 		try {
-			page = await this.readEvents(request.origin, request.afterSeq, limit, request.spaceId);
+			page = await this.readEvents(
+				request.origin,
+				request.afterSeq,
+				limit,
+				request.spaceId,
+				request.stream,
+			);
 		} catch (error) {
 			this.logger?.warn({origin: request.origin, err: error}, 'Mesh relay failed to read stored events');
 			return failed(500, 'stored_event_invalid');
 		}
 		await this.touchNodeSync(active, now);
 		return {ok: true, ...page};
+	}
+
+	/**
+	 * Hands an opaque signaling payload to another active node. Signals are ephemeral (short TTL,
+	 * in memory, never part of the signed log) and never carry file bytes.
+	 */
+	async sendSignal(nodeId: string, request: MeshRelaySignalSendRequest): Promise<MeshRelaySignalSendResult> {
+		if (!this.config.enabled) return failed(404, 'mesh_relay_disabled');
+		const sender = await this.requireActiveNode(nodeId);
+		if ('ok' in sender) return sender;
+		if (typeof request.to !== 'string' || !isValidMeshNodeId(request.to)) return failed(400, 'invalid_target');
+		if (request.to === nodeId) return failed(400, 'invalid_target');
+		if (typeof request.payload !== 'string' || request.payload.length === 0) {
+			return failed(400, 'invalid_payload');
+		}
+		const target = await this.resolveNode(request.to);
+		if (!target || target.status !== 'active') return failed(404, 'unknown_target');
+		const result = this.signals.enqueue(nodeId, request.to, request.payload);
+		if (!result.ok) {
+			return failed(result.reason === 'payload_too_large' ? 413 : 429, result.reason);
+		}
+		return {ok: true};
+	}
+
+	/** Returns and removes the signals waiting for [nodeId], optionally long-polling. */
+	async pollSignals(nodeId: string, request: MeshRelaySignalPollRequest): Promise<MeshRelaySignalPollResult> {
+		if (!this.config.enabled) return failed(404, 'mesh_relay_disabled');
+		const node = await this.requireActiveNode(nodeId);
+		if ('ok' in node) return node;
+		const {limit, waitMs} = request;
+		if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit <= 0)) {
+			return failed(400, 'invalid_limit');
+		}
+		if (waitMs !== undefined && (typeof waitMs !== 'number' || !Number.isSafeInteger(waitMs) || waitMs < 0)) {
+			return failed(400, 'invalid_wait');
+		}
+		const cap = Math.min(limit ?? MESH_SIGNAL_DEFAULT_POLL_LIMIT, MESH_SIGNAL_DEFAULT_POLL_LIMIT);
+		await this.signals.wait(nodeId, Math.min(waitMs ?? 0, MESH_SIGNAL_DEFAULT_MAX_WAIT_MS));
+		return {ok: true, signals: this.signals.take(nodeId, cap)};
 	}
 
 	async ack(
@@ -530,6 +607,7 @@ export class MeshRelayService {
 
 	async cleanup(now: Date = this.now()): Promise<MeshRelayCleanupResult> {
 		if (!this.config.enabled) return {deleted: 0, expired: 0};
+		this.signals.purgeExpired();
 		const persisted = await this.repository.listNodes();
 		const origins = new Set<string>();
 		for (const seed of this.config.staticNodes) origins.add(seed.nodeId);

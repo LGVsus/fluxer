@@ -82,6 +82,33 @@ function buildEvent(
 	});
 }
 
+function buildChunkEvent(
+	identity: MeshSigningIdentity,
+	seq: number,
+	options: {spaceId?: string; occurredAt?: Date} = {},
+): SignedMeshEvent {
+	const occurredAt = options.occurredAt ?? NOW;
+	return createMeshEvent({
+		eventId: createMeshEventId(),
+		origin: identity.nodeId,
+		seq,
+		spaceId: options.spaceId ?? SPACE_ONE,
+		epoch: 0,
+		occurredAt,
+		content: {
+			type: 'attachment.chunk',
+			author: {user_id: '100000000000000001', device_id: identity.nodeId},
+			attachment_id: 'att_0123456789abcdef',
+			message_event_id: '01Jfixture0000000000000000',
+			chunk_index: 0,
+			data: 'AQID',
+			created_at: occurredAt.toISOString(),
+		},
+		groupKey: GROUP_KEY,
+		sign: (bytes) => signMeshBytes(bytes, identity.privateKey),
+	});
+}
+
 function signRequest(identity: MeshSigningIdentity, path: string, payload: unknown, timestampMs = NOW.getTime()) {
 	const body = JSON.stringify(payload);
 	const timestamp = String(timestampMs);
@@ -439,6 +466,54 @@ describe('MeshRelayService mailbox', () => {
 		expect(missing).toEqual({ok: true, events: [], nextSeq: 3, hasMore: false});
 	});
 
+	it('filters by signed stream and advances over skipped rows', async () => {
+		const repository = new MemoryMeshRelayRepository();
+		const {service} = makeService(repository);
+		const mainOne = buildEvent(NODE_A, 1);
+		const attachment = buildChunkEvent(NODE_A, 2);
+		const mainTwo = buildEvent(NODE_A, 3);
+		for (const event of [mainOne, attachment, mainTwo]) {
+			expect(await publish(service, NODE_A, event)).toEqual({ok: true, duplicate: false});
+		}
+		expect(mainOne.stream).toBe('main');
+		expect(attachment.stream).toBe('attachment');
+
+		const firstPage = await service.pull(
+			NODE_B.nodeId,
+			{origin: NODE_A.nodeId, afterSeq: 0, limit: 1, stream: 'main'},
+			NOW,
+		);
+		expect(firstPage).toMatchObject({
+			ok: true,
+			events: [{seq: 1}],
+			nextSeq: 1,
+			hasMore: true,
+		});
+		if (!firstPage.ok) return;
+		const secondPage = await service.pull(
+			NODE_B.nodeId,
+			{origin: NODE_A.nodeId, afterSeq: firstPage.nextSeq, limit: 1, stream: 'main'},
+			NOW,
+		);
+		expect(secondPage).toMatchObject({
+			ok: true,
+			events: [{seq: 3}],
+			nextSeq: 3,
+			hasMore: false,
+		});
+		const attachmentPage = await service.pull(
+			NODE_B.nodeId,
+			{origin: NODE_A.nodeId, afterSeq: 0, limit: 10, stream: 'attachment'},
+			NOW,
+		);
+		expect(attachmentPage).toMatchObject({
+			ok: true,
+			events: [{seq: 2}],
+			nextSeq: 3,
+			hasMore: false,
+		});
+	});
+
 	it('keeps acknowledgements monotonic and allows resync overwrite', async () => {
 		const repository = new MemoryMeshRelayRepository();
 		const {service} = makeService(repository);
@@ -494,5 +569,98 @@ describe('MeshRelayService mailbox', () => {
 			expired: 1,
 		});
 		expect(repository.events.get(NODE_A.nodeId)?.size ?? 0).toBe(0);
+	});
+});
+
+describe('MeshRelayService signaling', () => {
+	it('delivers an opaque signal once to the target node', async () => {
+		const {service} = makeService(new MemoryMeshRelayRepository());
+		const payload = JSON.stringify({t: 'offer', s: 'session-1', sdp: 'v=0'});
+		expect(await service.sendSignal(NODE_A.nodeId, {to: NODE_B.nodeId, payload})).toEqual({ok: true});
+
+		const polled = await service.pollSignals(NODE_B.nodeId, {});
+		expect(polled).toMatchObject({ok: true});
+		if (!polled.ok) return;
+		expect(polled.signals).toHaveLength(1);
+		expect(polled.signals[0]).toMatchObject({from: NODE_A.nodeId, payload});
+
+		const again = await service.pollSignals(NODE_B.nodeId, {});
+		expect(again).toEqual({ok: true, signals: []});
+		const sender = await service.pollSignals(NODE_A.nodeId, {});
+		expect(sender).toEqual({ok: true, signals: []});
+	});
+
+	it('rejects invalid targets, payloads and unknown nodes', async () => {
+		const {service} = makeService(new MemoryMeshRelayRepository());
+		expect(await service.sendSignal(NODE_A.nodeId, {to: NODE_A.nodeId, payload: 'x'})).toEqual({
+			ok: false,
+			reason: 'invalid_target',
+			status: 400,
+		});
+		expect(await service.sendSignal(NODE_A.nodeId, {to: 'not-a-node', payload: 'x'})).toEqual({
+			ok: false,
+			reason: 'invalid_target',
+			status: 400,
+		});
+		expect(await service.sendSignal(NODE_A.nodeId, {to: NODE_B.nodeId, payload: ''})).toEqual({
+			ok: false,
+			reason: 'invalid_payload',
+			status: 400,
+		});
+		expect(await service.sendSignal(NODE_A.nodeId, {to: NODE_B.nodeId, payload: {a: 1}})).toEqual({
+			ok: false,
+			reason: 'invalid_payload',
+			status: 400,
+		});
+		expect(await service.sendSignal(NODE_A.nodeId, {to: NODE_C.nodeId, payload: 'x'})).toEqual({
+			ok: false,
+			reason: 'unknown_target',
+			status: 404,
+		});
+		expect(await service.sendSignal(NODE_C.nodeId, {to: NODE_B.nodeId, payload: 'x'})).toEqual({
+			ok: false,
+			reason: 'unknown_node',
+			status: 403,
+		});
+		expect(
+			await service.sendSignal(NODE_A.nodeId, {to: NODE_B.nodeId, payload: 'x'.repeat(16_001)}),
+		).toEqual({ok: false, reason: 'payload_too_large', status: 413});
+		expect(await service.pollSignals(NODE_C.nodeId, {})).toEqual({
+			ok: false,
+			reason: 'unknown_node',
+			status: 403,
+		});
+	});
+
+	it('validates poll parameters', async () => {
+		const {service} = makeService(new MemoryMeshRelayRepository());
+		expect(await service.pollSignals(NODE_B.nodeId, {limit: 0})).toEqual({
+			ok: false,
+			reason: 'invalid_limit',
+			status: 400,
+		});
+		expect(await service.pollSignals(NODE_B.nodeId, {waitMs: -1})).toEqual({
+			ok: false,
+			reason: 'invalid_wait',
+			status: 400,
+		});
+	});
+
+	it('wakes a long poll as soon as a signal arrives', async () => {
+		const {service} = makeService(new MemoryMeshRelayRepository());
+		const waiting = service.pollSignals(NODE_B.nodeId, {waitMs: 10_000});
+		await service.sendSignal(NODE_A.nodeId, {to: NODE_B.nodeId, payload: 'ping'});
+		const polled = await waiting;
+		expect(polled.ok).toBe(true);
+		if (!polled.ok) return;
+		expect(polled.signals.map((signal) => signal.payload)).toEqual(['ping']);
+	});
+
+	it('does not store signals in the signed event log', async () => {
+		const repository = new MemoryMeshRelayRepository();
+		const {service} = makeService(repository);
+		await service.sendSignal(NODE_A.nodeId, {to: NODE_B.nodeId, payload: 'ephemeral'});
+		expect(repository.events.get(NODE_A.nodeId)?.size ?? 0).toBe(0);
+		expect(repository.events.get(NODE_B.nodeId)?.size ?? 0).toBe(0);
 	});
 });

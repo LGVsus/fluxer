@@ -9764,6 +9764,10 @@
 					"type": "text"
 				},
 				{
+					"name": "stream",
+					"type": "text"
+				},
+				{
 					"name": "epoch",
 					"type": "int"
 				},

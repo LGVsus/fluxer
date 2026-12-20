@@ -28,6 +28,10 @@ const TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
 const SIGNATURE_PATTERN = /^ed25519:[A-Za-z0-9_-]+={0,2}$/;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+={0,2}$/;
 
+export const MESH_STREAM_MAIN = 'main';
+export const MESH_STREAM_ATTACHMENT = 'attachment';
+export type MeshStream = typeof MESH_STREAM_MAIN | typeof MESH_STREAM_ATTACHMENT;
+
 export type MeshEventContentType =
 	| 'message.create'
 	| 'message.edit'
@@ -57,6 +61,7 @@ export interface SignedMeshEvent {
 	origin: string;
 	seq: number;
 	space_id: string;
+	stream: MeshStream;
 	epoch: number;
 	occurred_at: string;
 	prev_hash: string | null;
@@ -92,6 +97,7 @@ export type MeshEventErrorCode =
 	| 'invalid_origin'
 	| 'invalid_seq'
 	| 'invalid_space_id'
+	| 'invalid_stream'
 	| 'invalid_epoch'
 	| 'invalid_timestamp'
 	| 'invalid_prev_hash'
@@ -162,6 +168,14 @@ export function isValidMeshSpaceId(value: string): boolean {
 	return SPACE_ID_PATTERN.test(value);
 }
 
+export function isMeshStream(value: unknown): value is MeshStream {
+	return value === MESH_STREAM_MAIN || value === MESH_STREAM_ATTACHMENT;
+}
+
+export function meshStreamForContentType(value: MeshEventContentType): MeshStream {
+	return value === 'attachment.chunk' ? MESH_STREAM_ATTACHMENT : MESH_STREAM_MAIN;
+}
+
 export function createMeshSpaceId(): string {
 	return `sp_${randomBytes(16).toString('base64url')}`;
 }
@@ -220,6 +234,10 @@ export function parseMeshEvent(value: unknown): SignedMeshEvent {
 	if (typeof spaceId !== 'string' || !isValidMeshSpaceId(spaceId)) {
 		throw new MeshEventError('invalid_space_id', 'space_id must be a valid mesh space id');
 	}
+	const stream = value.stream === undefined || value.stream === null ? MESH_STREAM_MAIN : value.stream;
+	if (!isMeshStream(stream)) {
+		throw new MeshEventError('invalid_stream', 'stream must be main or attachment');
+	}
 	const epoch = value.epoch;
 	if (typeof epoch !== 'number' || !Number.isSafeInteger(epoch) || epoch < 0) {
 		throw new MeshEventError('invalid_epoch', 'epoch must be a non-negative safe integer');
@@ -243,6 +261,7 @@ export function parseMeshEvent(value: unknown): SignedMeshEvent {
 		origin,
 		seq,
 		space_id: spaceId,
+		stream,
 		epoch,
 		occurred_at: occurredAt,
 		prev_hash: typeof prevHash === 'string' ? prevHash : null,
@@ -251,13 +270,21 @@ export function parseMeshEvent(value: unknown): SignedMeshEvent {
 	};
 }
 
-function toUnsignedMeshEvent(event: SignedMeshEvent): Omit<SignedMeshEvent, 'signature'> {
+function toUnsignedMeshEvent(
+	event: SignedMeshEvent,
+	includeStream = true,
+): Omit<SignedMeshEvent, 'signature' | 'stream'> & {stream?: MeshStream} {
+	if (!includeStream) {
+		const {stream: _stream, signature: _signature, ...legacy} = event;
+		return legacy;
+	}
 	return {
 		v: event.v,
 		event_id: event.event_id,
 		origin: event.origin,
 		seq: event.seq,
 		space_id: event.space_id,
+		stream: event.stream,
 		epoch: event.epoch,
 		occurred_at: event.occurred_at,
 		prev_hash: event.prev_hash,
@@ -265,8 +292,8 @@ function toUnsignedMeshEvent(event: SignedMeshEvent): Omit<SignedMeshEvent, 'sig
 	};
 }
 
-export function meshEventSigningBytes(event: SignedMeshEvent): Uint8Array {
-	return Buffer.from(canonicalizeJson(toUnsignedMeshEvent(event)), 'utf8');
+export function meshEventSigningBytes(event: SignedMeshEvent, includeStream = true): Uint8Array {
+	return Buffer.from(canonicalizeJson(toUnsignedMeshEvent(event, includeStream)), 'utf8');
 }
 
 export function meshEventHash(event: SignedMeshEvent): string {
@@ -342,6 +369,7 @@ export function createMeshEvent(params: CreateMeshEventParams): SignedMeshEvent 
 		origin: params.origin,
 		seq: params.seq,
 		space_id: params.spaceId,
+		stream: meshStreamForContentType(content.type),
 		epoch: params.epoch,
 		occurred_at: occurredAt,
 		prev_hash: params.prevHash ?? null,
@@ -391,7 +419,13 @@ export function verifyMeshEvent(value: unknown, options: VerifyMeshEventOptions)
 	if (options.lastSeq !== undefined && options.lastSeq !== null && event.seq <= options.lastSeq) {
 		return {ok: false, reason: 'replayed_seq', lastSeq: options.lastSeq};
 	}
-	if (!verifyMeshBytes(meshEventSigningBytes(event), event.signature, options.publicKey)) {
+	const signedBytes = meshEventSigningBytes(event);
+	const signed = verifyMeshBytes(signedBytes, event.signature, options.publicKey);
+	const legacySigned =
+		!signed &&
+		event.stream === MESH_STREAM_MAIN &&
+		verifyMeshBytes(meshEventSigningBytes(event, false), event.signature, options.publicKey);
+	if (!signed && !legacySigned) {
 		return {ok: false, reason: 'invalid_signature'};
 	}
 	return {ok: true, event};

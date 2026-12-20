@@ -123,6 +123,7 @@ El sobre que viaja y almacena el relay no contiene el texto del mensaje:
   "origin": "node_3f9c...",
   "seq": 17,
   "space_id": "sp_8a2e...",
+  "stream": "main",
   "epoch": 4,
   "occurred_at": "2026-12-18T12:00:00.000Z",
   "prev_hash": "sha256:...",
@@ -140,6 +141,10 @@ El sobre que viaja y almacena el relay no contiene el texto del mensaje:
 - `seq` es monotónico por nodo y empieza en `1` (el cursor inicial del relay es `0`); `event_id` es un ULID único.
 - `prev_hash` encadena eventos del mismo nodo.
 - `space_id` es opaco y permite enrutar sin revelar el nombre del guild/DM.
+- `stream` es un metadato de enrutamiento firmado y de grano grueso: `main`
+  para mensajes, ediciones, borrados y control de grupo; `attachment` para
+  `attachment.chunk`. No revela el tipo exacto ni el contenido, pero sí permite
+  al relay separar el tráfico de adjuntos sin descifrar `cipher`.
 - La firma cubre el JSON canónico del sobre sin `signature`.
 - El AAD del cifrado incluye como mínimo `event_id`, `origin`, `seq`,
   `space_id`, `epoch` y `key_id`.
@@ -187,22 +192,29 @@ que el emisor esté conectado en ese momento.
 ### 4.4 Mini-sync incremental
 
 El nodo puede ejecutar un `mini-sync` de recepción para ponerse al día sin
-proyectar adjuntos:
+descargar ni proyectar adjuntos:
 
-- parte de los cursores locales por origen y aplica eventos nuevos de mensajes,
-  ediciones, borrados, invitaciones y controles de grupo;
-- los eventos `attachment.chunk` se guardan cifrados en el inbox local y se
-  cuentan como diferidos, sin descifrar el chunk ni incorporarlo al mensaje;
-- el cursor avanza y se confirma el relay para no bloquear mensajes posteriores;
-- una sincronización completa posterior drena el inbox diferido y aplica los
-  chunks antes de exponer los bytes;
+- usa un cursor local separado (`mini:<origin>`) y pide al relay únicamente
+  `stream=main`, por lo que los sobres `attachment.chunk` no viajan en el pull;
+- aplica eventos nuevos de mensajes, ediciones, borrados, invitaciones y
+  controles de grupo; el cursor avanza sobre las filas escaneadas aunque el
+  relay haya saltado eventos del otro stream;
+- el relay devuelve `next_seq` como última secuencia escaneada; el cliente
+  recrea la secuencia solo para `stream=main` y no exige contigüidad de `seq`
+  en este modo;
+- el `mini-sync` no confirma (ACK) el cursor del relay: así evita autorizar el
+  borrado de chunks antes de una sincronización completa;
 - el `mini-sync` no publica el outbox; el sellado/seeding de eventos locales
-  sigue siendo responsabilidad de la sincronización normal.
+  sigue siendo responsabilidad de la sincronización normal;
+- una sincronización completa posterior usa el cursor normal por origen, vuelve
+  a leer el log completo (los eventos `main` ya aplicados resultan duplicados),
+  descarga y aplica los chunks y recién entonces confirma el cursor del relay.
 
-Como el relay es ciego y no inspecciona el tipo de contenido, el nodo todavía
-descarga los sobres de chunks para conocer su tipo. Evitar esa transferencia
-requiere metadatos de enrutamiento exteriores o almacenamiento de objetos, que
-queda fuera de esta implementación.
+Limitaciones: los eventos `attachment.chunk` antiguos sin campo `stream` se
+interpretan como `stream=main` por compatibilidad y el `mini-sync` podría
+descargarlos; el cliente evitará aplicarlos, pero la transferencia ya ocurrió.
+La separación por `stream` revela al relay si un sobre pertenece a mensajes o a
+adjuntos, un compromiso de privacidad menor que el tipo de contenido exacto.
 
 ## 5. Relay central v2
 
@@ -229,11 +241,18 @@ a cuotas de almacenamiento y tráfico.
 - `POST /relay/v2/events`: recibe un sobre de malla firmado, verifica firma y
   `origin`, deduplica `(origin, seq)`, aplica cuota y lo persiste.
 - `POST /relay/v2/pull`: devuelve eventos posteriores a los cursores por origen,
-  opcionalmente filtrados por `space_id`; no interpreta `ciphertext`.
+  opcionalmente filtrados por `space_id` o `stream` (`main`/`attachment`); no
+  interpreta `ciphertext`. Con filtros, `next_seq` es la última fila escaneada
+  para que un cursor por stream pueda avanzar sobre filas ajenas.
 - `POST /relay/v2/ack`: actualiza el cursor confirmado por el dispositivo tras
   persistir y aplicar el evento; el ACK nunca es anterior a la escritura local.
 - `POST /relay/v2/resync`: recupera el estado de sincronización tras una larga
   desconexión o cambio de dispositivo.
+- `POST /relay/v2/signal/send` y `POST /relay/v2/signal/poll`: buzón efímero de
+  señalización entre nodos activos para el plano de contenido P2P (WebRTC). Los
+  payloads son cadenas opacas con TTL corto en memoria; nunca entran en el log
+  firmado, nunca se persisten y nunca llevan bytes de archivo. `poll` admite
+  long-poll acotado y devuelve los mensajes al destinatario autenticado.
 
 El relay v2 almacena el sobre completo, pero el contenido útil es opaco. La
 retención recomendada inicial es de 30 días con cuota por nodo y por espacio;
@@ -258,18 +277,26 @@ La primera implementación de relay v2 vive en `fluxer_api/src/api/federation/re
   `x-fluxer-signature` sobre `METHOD\nPATH\nTIMESTAMP\nSHA256(body)`.
 - El evento de `/relay/v2/events` es directamente el sobre `/mesh/v1` firmado.
   El relay valida la firma con la clave registrada del `origin`, pero no
-  descifra ni inspecciona `cipher`; persiste el sobre canónico en
-  `mesh_relay_events` junto con metadatos mínimos (`space_id`, `epoch`,
-  `occurred_at`, hash y `received_at`).
+   descifra ni inspecciona `cipher`; persiste el sobre canónico en
+  `mesh_relay_events` junto con metadatos mínimos (`space_id`, `stream`,
+  `epoch`, `occurred_at`, hash y `received_at`).
 - `mesh_relay_nodes` mantiene el registro persistente y `mesh_relay_cursors`
-  guarda los cursores por lector y origen. Pull admite `space_id` opcional y
-  paginación; `ack` es monótono y `resync` permite reiniciar cursores.
+  guarda los cursores por lector y origen. Pull admite `space_id` y `stream`
+  opcionales y paginación; `ack` es monótono y `resync` permite reiniciar
+  cursores. El filtro por `stream` existe para que el `mini-sync` no descargue
+  chunks; el `full sync` no filtra y confirma el cursor global.
 - Aplican cuotas por nodo (eventos y bytes), retención por defecto de 30 días y
   limpieza periódica desde `cleanupFederationRelay`. Las métricas usan
   `fluxer_api_mesh_relay_events_total` sin incluir contenido de payloads.
 - La compactación por ACK de todos los nodos y la migración de registro a
   invitaciones firmadas quedan para fases posteriores; por ahora la retención
   es la política de borrado efectiva.
+- La señalización del plano de contenido usa `MeshSignalMailbox` en memoria
+  (TTL de 2 minutos, topes por nodo y por remitente, payload máximo de 16 KB)
+  expuesto en `POST /relay/v2/signal/send` y `POST /relay/v2/signal/poll` con la
+  misma firma Ed25519 que el resto de operaciones del relay. No se guarda en
+  Cassandra ni consume la cuota del log; `cleanupFederationRelay` purga las
+  señales vencidas.
 - El presupuesto operativo del relay central es de aproximadamente 40 GB. Las
   cuotas por nodo/espacio, los límites de adjunto y la retención deben
   configurarse para que el agregado no supere ese espacio; un usuario activo
@@ -439,13 +466,16 @@ autenticados. Si la web necesita datos que solo están en el relay, su nodo
    prueba de posesión de cuenta u otro esquema.
 3. **Privacidad de metadatos:** `space_id` fijo por espacio revela tráfico entre
    miembros; se puede rotar o derivar por época si se requiere más privacidad.
+   `stream` revela de forma gruesa si el sobre es de mensajes o de adjuntos;
+   migrar adjuntos a almacenamiento de objetos eliminaría esa señal del log.
 4. **Escala de guilds:** límite de miembros por grupo antes de exigir un nodo
    agregador.
 5. **Web y E2EE:** confirmar si la web acepta que su servidor descifre o si se
    exige siempre puente local.
-6. **Adjuntos y medios:** la primera implementación usa chunks en el log y el
-   `mini-sync` los difiere; el presupuesto de ~40 GB del relay y la retención
-   hacen recomendable migrar a cifrado por objeto con política propia.
+6. **Adjuntos y medios:** la primera implementación usa chunks en el log con
+   `stream=attachment`; el `mini-sync` los omite y el `full sync` los recupera.
+   El presupuesto de ~40 GB del relay y la retención hacen recomendable migrar a
+   cifrado por objeto con política propia.
 7. **Push:** FCM frente a UnifiedPush y qué metadatos mínimos acepta el
    operador del relay.
 

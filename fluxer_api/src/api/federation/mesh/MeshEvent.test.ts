@@ -8,6 +8,7 @@ import {
 	createMeshSpaceId,
 	decryptMeshEventContent,
 	meshEventHash,
+	meshEventSigningBytes,
 	nextMeshPrevHash,
 	parseMeshEvent,
 	MeshEventError,
@@ -112,7 +113,20 @@ describe('MeshEvent envelope', () => {
 			sign: (bytes) => signMeshBytes(bytes, NODE_A.privateKey),
 		});
 
+		expect(event.stream).toBe('attachment');
 		expect(decryptMeshEventContent(event, GROUP_KEY)).toEqual(content);
+	});
+
+	it('verifies legacy envelopes signed before the stream field existed', () => {
+		const event = buildEvent();
+		const {stream: _stream, ...legacyFields} = event;
+		const legacy = parseMeshEvent({
+			...legacyFields,
+			signature: signMeshBytes(meshEventSigningBytes(event, false), NODE_A.privateKey),
+		});
+
+		expect(legacy.stream).toBe('main');
+		expect(verifyMeshEvent(legacy, {publicKey: NODE_A.publicKey, now: NOW}).ok).toBe(true);
 	});
 
 	it('rejects a different signer and tampered envelopes', () => {
@@ -229,6 +243,7 @@ describe('MeshEvent envelope', () => {
 		expect(() => parseMeshEvent({...event, seq: -1})).toThrow(/seq/);
 		expect(() => parseMeshEvent({...event, seq: 0})).toThrow(/positive/);
 		expect(() => parseMeshEvent({...event, space_id: 'guild-1'})).toThrow(/space_id/);
+		expect(() => parseMeshEvent({...event, stream: 'media'})).toThrow(/stream/);
 		expect(() => parseMeshEvent({...event, epoch: 1.5})).toThrow(/epoch/);
 		expect(() => parseMeshEvent({...event, occurred_at: 'ayer'})).toThrow(/occurred_at/);
 		expect(() => parseMeshEvent({...event, prev_hash: 'sha256:abc'})).toThrow(/prev_hash/);

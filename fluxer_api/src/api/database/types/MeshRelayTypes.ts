@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import type {MeshStream} from '@app/api/federation/mesh/MeshEvent';
+
 export type MeshRelayNodeStatus = 'active' | 'revoked';
 
 export interface MeshRelayNodeRow {
@@ -25,6 +27,7 @@ export interface MeshRelayEventRow {
 	seq: bigint;
 	event_id: string;
 	space_id: string;
+	stream: MeshStream | null;
 	epoch: number;
 	envelope: string;
 	envelope_hash: string;
@@ -37,6 +40,7 @@ export const MESH_RELAY_EVENT_COLUMNS = [
 	'seq',
 	'event_id',
 	'space_id',
+	'stream',
 	'epoch',
 	'envelope',
 	'envelope_hash',
