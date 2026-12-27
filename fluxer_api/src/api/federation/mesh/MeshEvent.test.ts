@@ -117,6 +117,29 @@ describe('MeshEvent envelope', () => {
 		expect(decryptMeshEventContent(event, GROUP_KEY)).toEqual(content);
 	});
 
+	it('accepts encrypted traffic visibility preference events', () => {
+		const content = {
+			type: 'user.traffic_visibility' as const,
+			author: MESSAGE_CONTENT.author,
+			visible: false,
+			updated_at: NOW.toISOString(),
+		};
+		const event = createMeshEvent({
+			eventId: createMeshEventId(),
+			origin: NODE_A.nodeId,
+			seq: 1,
+			spaceId: SPACE_ID,
+			epoch: 0,
+			occurredAt: NOW,
+			content,
+			groupKey: GROUP_KEY,
+			sign: (bytes) => signMeshBytes(bytes, NODE_A.privateKey),
+		});
+
+		expect(event.stream).toBe('main');
+		expect(decryptMeshEventContent(event, GROUP_KEY)).toEqual(content);
+	});
+
 	it('verifies legacy envelopes signed before the stream field existed', () => {
 		const event = buildEvent();
 		const {stream: _stream, ...legacyFields} = event;

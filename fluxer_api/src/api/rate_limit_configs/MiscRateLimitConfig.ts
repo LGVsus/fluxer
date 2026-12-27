@@ -24,6 +24,22 @@ export const MiscRateLimitConfigs = {
 		bucket: 'activity_pub:document',
 		config: {limit: 60, windowMs: ms('1 minute')},
 	} as RouteRateLimitConfig,
+	MESH_RELAY_NODE: {
+		bucket: 'mesh:relay:node',
+		config: {limit: 60, windowMs: ms('1 minute'), exemptFromGlobal: true},
+	} as RouteRateLimitConfig,
+	MESH_RELAY_SYNC: {
+		bucket: 'mesh:relay:sync',
+		config: {limit: 300, windowMs: ms('1 minute'), exemptFromGlobal: true},
+	} as RouteRateLimitConfig,
+	MESH_RELAY_SIGNAL: {
+		bucket: 'mesh:relay:signal',
+		config: {limit: 3000, windowMs: ms('1 minute'), exemptFromGlobal: true},
+	} as RouteRateLimitConfig,
+	MESH_RELAY_SEEDERS: {
+		bucket: 'mesh:relay:seeders',
+		config: {limit: 3000, windowMs: ms('1 minute'), exemptFromGlobal: true},
+	} as RouteRateLimitConfig,
 	INSTANCE_SETUP_ACCOUNT_IDENTITY: {
 		bucket: 'instance:setup:account_identity',
 		config: {limit: 10, windowMs: ms('1 minute')},

@@ -313,6 +313,20 @@ import {
 	type RelayInstanceRow,
 } from '@app/api/database/types/RelayTypes';
 import {
+	MESH_DEVICE_BY_USER_COLUMNS,
+	MESH_DEVICE_COLUMNS,
+	type MeshDeviceByUserRow,
+	type MeshDeviceRow,
+} from '@app/api/database/types/MeshDeviceTypes';
+import {
+	MESH_INBOX_ACK_COLUMNS,
+	MESH_INBOX_MESSAGE_COLUMNS,
+	MESH_INBOX_TARGET_COLUMNS,
+	type MeshInboxAckRow,
+	type MeshInboxMessageRow,
+	type MeshInboxTargetRow,
+} from '@app/api/database/types/MeshInboxTypes';
+import {
 	MESH_RELAY_CURSOR_COLUMNS,
 	MESH_RELAY_EVENT_COLUMNS,
 	MESH_RELAY_NODE_COLUMNS,
@@ -1721,6 +1735,35 @@ export const MeshRelayCursors = defineTable<MeshRelayCursorRow, 'reader_id' | 'o
 	columns: MESH_RELAY_CURSOR_COLUMNS,
 	primaryKey: ['reader_id', 'origin'],
 	partitionKey: ['reader_id'],
+});
+export const MeshDevices = defineTable<MeshDeviceRow, 'node_id'>({
+	name: 'mesh_devices',
+	columns: MESH_DEVICE_COLUMNS,
+	primaryKey: ['node_id'],
+});
+export const MeshDevicesByUser = defineTable<MeshDeviceByUserRow, 'user_id' | 'node_id'>({
+	name: 'mesh_devices_by_user',
+	columns: MESH_DEVICE_BY_USER_COLUMNS,
+	primaryKey: ['user_id', 'node_id'],
+	partitionKey: ['user_id'],
+});
+export const MeshInboxMessages = defineTable<MeshInboxMessageRow, 'sender_node_id' | 'message_id'>({
+	name: 'mesh_inbox_messages',
+	columns: MESH_INBOX_MESSAGE_COLUMNS,
+	primaryKey: ['sender_node_id', 'message_id'],
+	partitionKey: ['sender_node_id'],
+});
+export const MeshInboxTargets = defineTable<MeshInboxTargetRow, 'target_node_id' | 'message_id'>({
+	name: 'mesh_inbox_targets',
+	columns: MESH_INBOX_TARGET_COLUMNS,
+	primaryKey: ['target_node_id', 'message_id'],
+	partitionKey: ['target_node_id'],
+});
+export const MeshInboxAcks = defineTable<MeshInboxAckRow, 'message_id' | 'target_node_id'>({
+	name: 'mesh_inbox_acks',
+	columns: MESH_INBOX_ACK_COLUMNS,
+	primaryKey: ['message_id', 'target_node_id'],
+	partitionKey: ['message_id'],
 });
 export const AttachmentUploadTracesByKey = defineTable<AttachmentUploadTraceByKeyRow, 'upload_key'>({
 	name: 'attachment_upload_traces_by_key',

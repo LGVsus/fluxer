@@ -43913,6 +43913,18 @@
 						"description": "The approximate online member count of the guild",
 						"$ref": "#/components/schemas/Int32Type"
 					},
+					"emoji_count": {
+						"description": "The number of custom emojis available in the guild",
+						"$ref": "#/components/schemas/Int32Type"
+					},
+					"sticker_count": {
+						"description": "The number of custom stickers available in the guild",
+						"$ref": "#/components/schemas/Int32Type"
+					},
+					"text_channel_count": {
+						"description": "The number of text and announcement channels in the guild, used to estimate local history storage",
+						"$ref": "#/components/schemas/Int32Type"
+					},
 					"created_at": {
 						"type": "string",
 						"format": "date-time",
@@ -47443,6 +47455,18 @@
 					},
 					"presence_count": {
 						"description": "The approximate online member count of the guild",
+						"$ref": "#/components/schemas/Int32Type"
+					},
+					"emoji_count": {
+						"description": "The number of custom emojis available in the guild",
+						"$ref": "#/components/schemas/Int32Type"
+					},
+					"sticker_count": {
+						"description": "The number of custom stickers available in the guild",
+						"$ref": "#/components/schemas/Int32Type"
+					},
+					"text_channel_count": {
+						"description": "The number of text and announcement channels in the guild, used to estimate local history storage",
 						"$ref": "#/components/schemas/Int32Type"
 					}
 				},

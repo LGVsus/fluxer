@@ -130,9 +130,18 @@ export class NoopGatewayService implements IGatewayService {
 	async getGuildCounts(guildId: GuildID): Promise<{
 		memberCount: number;
 		presenceCount: number;
+		emojiCount: number;
+		stickerCount: number;
+		textChannelCount: number;
 	}> {
 		const members = guildMembers.get(guildId.toString());
-		return {memberCount: members?.size ?? 0, presenceCount: 0};
+		return {
+			memberCount: members?.size ?? 0,
+			presenceCount: 0,
+			emojiCount: 0,
+			stickerCount: 0,
+			textChannelCount: 0,
+		};
 	}
 
 	async getChannelCount(_params: {guildId: GuildID}): Promise<number> {

@@ -262,6 +262,15 @@ pub fn rpc_counts_follow_member_changes_test() {
     ok_field(reply, ["member_count"], decode.int)
   }
   assert counts() == Ok(3)
+  let storage_counts = fn() {
+    let reply = call("guild.get_counts", [guild_field(found)])
+    #(
+      ok_field(reply, ["emoji_count"], decode.int),
+      ok_field(reply, ["sticker_count"], decode.int),
+      ok_field(reply, ["text_channel_count"], decode.int),
+    )
+  }
+  assert storage_counts() == #(Ok(0), Ok(0), Ok(3))
   fixture.dispatch(handle, "GUILD_MEMBER_ADD", fixture.member(8, []))
   fixture.sync(handle)
   assert counts() == Ok(4)

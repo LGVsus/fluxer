@@ -8,6 +8,7 @@ export const UNREAD_BADGE_CUSTOMIZATION_STORAGE_KEY = 'AdvancedSettings:unreadBa
 const KEEP_ATTACHMENTS_ON_EMPTY_MESSAGE_EDIT_STORAGE_KEY = 'AdvancedSettings:keepAttachmentsOnEmptyMessageEdit';
 const EXPRESSION_CLONE_SHORTCUTS_STORAGE_KEY = 'AdvancedSettings:expressionCloneShortcutsEnabled';
 const HIDE_BLOCKED_MESSAGES_STORAGE_KEY = 'AdvancedSettings:hideBlockedMessages';
+const MESH_ENABLED_STORAGE_KEY = 'AdvancedSettings:meshEnabled';
 
 const logger = new Logger('AdvancedSettings');
 
@@ -28,14 +29,18 @@ export function parseStoredBoolean(raw: string | null): boolean {
 	}
 }
 
+type MeshEnabledListener = (enabled: boolean) => void;
+
 class AdvancedSettings {
+	private readonly meshEnabledListeners = new Set<MeshEnabledListener>();
 	unreadBadgeCustomizationEnabled = readStoredBoolean(UNREAD_BADGE_CUSTOMIZATION_STORAGE_KEY);
 	keepAttachmentsOnEmptyMessageEdit = readStoredBoolean(KEEP_ATTACHMENTS_ON_EMPTY_MESSAGE_EDIT_STORAGE_KEY);
 	expressionCloneShortcutsEnabled = readStoredBoolean(EXPRESSION_CLONE_SHORTCUTS_STORAGE_KEY);
 	hideBlockedMessages = readStoredBoolean(HIDE_BLOCKED_MESSAGES_STORAGE_KEY);
+	meshEnabled = readStoredBoolean(MESH_ENABLED_STORAGE_KEY);
 
 	constructor() {
-		makeAutoObservable(this, {}, {autoBind: true});
+		makeAutoObservable(this, {meshEnabledListeners: false}, {autoBind: true});
 		if (typeof AppStorage.subscribe !== 'function') {
 			return;
 		}
@@ -63,6 +68,17 @@ class AdvancedSettings {
 			},
 			{key: HIDE_BLOCKED_MESSAGES_STORAGE_KEY, source: 'external'},
 		);
+		AppStorage.subscribe(
+			() => {
+				const enabled = readStoredBoolean(MESH_ENABLED_STORAGE_KEY);
+				if (enabled === this.meshEnabled) return;
+				this.meshEnabled = enabled;
+				for (const listener of this.meshEnabledListeners) {
+					listener(enabled);
+				}
+			},
+			{key: MESH_ENABLED_STORAGE_KEY, source: 'external'},
+		);
 	}
 
 	setUnreadBadgeCustomizationEnabled(value: boolean): void {
@@ -87,6 +103,22 @@ class AdvancedSettings {
 		if (this.hideBlockedMessages === value) return;
 		this.hideBlockedMessages = value;
 		AppStorage.setItem(HIDE_BLOCKED_MESSAGES_STORAGE_KEY, JSON.stringify(value));
+	}
+
+	subscribeMeshEnabled(listener: MeshEnabledListener): () => void {
+		this.meshEnabledListeners.add(listener);
+		return () => {
+			this.meshEnabledListeners.delete(listener);
+		};
+	}
+
+	setMeshEnabled(value: boolean): void {
+		if (this.meshEnabled === value) return;
+		this.meshEnabled = value;
+		AppStorage.setItem(MESH_ENABLED_STORAGE_KEY, JSON.stringify(value));
+		for (const listener of this.meshEnabledListeners) {
+			listener(value);
+		}
 	}
 }
 

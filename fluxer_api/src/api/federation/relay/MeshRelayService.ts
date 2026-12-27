@@ -33,6 +33,15 @@ import {
 	MeshSignalMailbox,
 	type MeshSignal,
 } from '@app/api/federation/relay/MeshSignalMailbox';
+import {
+	MESH_SEEDER_CONTENT_KEY_PATTERN,
+	type MeshSeederQueryEntry,
+} from '@app/api/federation/relay/MeshSeederRegistry';
+import {
+	MeshSwarmRegistry,
+	type MeshSwarmQueryEntry,
+	type MeshSwarmRole,
+} from '@app/api/federation/relay/MeshSwarmRegistry';
 
 const TIMESTAMP_PATTERN = /^\d{1,16}$/;
 const INITIAL_SEQ = -1n;
@@ -108,6 +117,14 @@ export type MeshRelayResyncResult =
 	| {ok: true; state: 'synced'; lastSyncAt: Date}
 	| MeshRelayFailure;
 
+export type MeshRelaySeederAnnounceResult = {ok: true; expiresAt: number} | MeshRelayFailure;
+
+export type MeshRelaySeederQueryResult = {ok: true; seeders: Array<MeshSeederQueryEntry>} | MeshRelayFailure;
+
+export type MeshRelaySwarmAnnounceResult = {ok: true; expiresAt: number} | MeshRelayFailure;
+
+export type MeshRelaySwarmQueryResult = {ok: true; peers: Array<MeshSwarmQueryEntry>} | MeshRelayFailure;
+
 export type MeshRelayRegistrationResult =
 	| {ok: true; nodeId: string; status: MeshRelayNodeStatus; created: boolean}
 	| MeshRelayFailure;
@@ -179,11 +196,13 @@ export class MeshRelayService {
 	private readonly logger: MeshRelayLogger | undefined;
 	private readonly now: () => Date;
 	private readonly signals: MeshSignalMailbox;
+	private readonly swarms: MeshSwarmRegistry;
 
 	constructor(private readonly deps: MeshRelayServiceDeps) {
 		this.logger = deps.logger;
 		this.now = deps.now ?? (() => new Date());
 		this.signals = deps.signalMailbox ?? new MeshSignalMailbox({now: () => this.now().getTime()});
+		this.swarms = new MeshSwarmRegistry();
 	}
 
 	private get config(): MeshRelayConfig {
@@ -534,6 +553,19 @@ export class MeshRelayService {
 		return {ok: true, state: 'synced', lastSyncAt: now};
 	}
 
+	async isActiveNode(nodeId: string): Promise<boolean> {
+		if (!this.config.enabled) return false;
+		const node = await this.resolveNode(nodeId);
+		return node?.status === 'active';
+	}
+
+	async listKnownNodeIds(): Promise<Array<string>> {
+		const ids = new Set<string>();
+		for (const seed of this.config.staticNodes) ids.add(seed.nodeId);
+		for (const row of await this.repository.listNodes()) ids.add(row.node_id);
+		return [...ids];
+	}
+
 	async registerNode(
 		input: unknown,
 		providedSecret: string,
@@ -605,9 +637,148 @@ export class MeshRelayService {
 		return {ok: true, nodeId: node.nodeId, status: 'revoked'};
 	}
 
+	async activateDeviceNode(
+		nodeId: string,
+		publicKey: string,
+		now: Date = this.now(),
+	): Promise<{ok: true; created: boolean} | MeshRelayFailure> {
+		if (!this.config.enabled) return failed(404, 'mesh_relay_disabled');
+		const parsed = parseRegistrationInput({node_id: nodeId, public_key: publicKey});
+		if (!parsed.ok) return parsed;
+		const existingRow = await this.repository.getNode(parsed.nodeId);
+		if (existingRow) {
+			if (existingRow.status === 'revoked') return failed(409, 'node_revoked');
+			if (existingRow.public_key !== parsed.publicKeyBase64Url) return failed(409, 'node_exists');
+			return {ok: true, created: false};
+		}
+		const staticNode = this.config.staticNodeById.get(parsed.nodeId);
+		if (staticNode) {
+			if (staticNode.publicKeyBase64Url !== parsed.publicKeyBase64Url) return failed(409, 'node_exists');
+			return {ok: true, created: false};
+		}
+		const row: MeshRelayNodeRow = {
+			node_id: parsed.nodeId,
+			public_key: parsed.publicKeyBase64Url,
+			status: 'active',
+			created_at: now,
+			updated_at: now,
+			last_sync_at: null,
+		};
+		await this.repository.upsertNode(row);
+		meshRelayEventsTotal.inc('result="node_registered"');
+		return {ok: true, created: true};
+	}
+
+	async revokeDeviceNode(nodeId: string, now: Date = this.now()): Promise<{ok: true} | MeshRelayFailure> {
+		if (!this.config.enabled) return failed(404, 'mesh_relay_disabled');
+		if (!isValidMeshNodeId(nodeId)) return failed(400, 'invalid_node_id');
+		const node = await this.resolveNode(nodeId);
+		if (!node) return failed(404, 'unknown_node');
+		if (node.persisted) {
+			if (node.status !== 'revoked') {
+				await this.repository.putNodeStatus(node.nodeId, 'revoked', now);
+				meshRelayEventsTotal.inc('result="node_revoked"');
+			}
+			return {ok: true};
+		}
+		const row: MeshRelayNodeRow = {
+			node_id: node.nodeId,
+			public_key: node.publicKeyBase64Url,
+			status: 'revoked',
+			created_at: now,
+			updated_at: now,
+			last_sync_at: null,
+		};
+		await this.repository.upsertNode(row);
+		meshRelayEventsTotal.inc('result="node_revoked"');
+		return {ok: true};
+	}
+
+	announceSeeder(nodeId: string, body: unknown, now: Date = this.now()): MeshRelaySeederAnnounceResult {
+		const result = this.announceSwarmEntry(nodeId, body, 'seed', now);
+		if (!result.ok) return result;
+		return {ok: true, expiresAt: result.expiresAt};
+	}
+
+	withdrawSeeder(nodeId: string, body: unknown, now: Date = this.now()): {ok: true; removed: boolean} | MeshRelayFailure {
+		return this.withdrawSwarm(nodeId, body, now);
+	}
+
+	querySeeders(_nodeId: string, body: unknown, now: Date = this.now()): MeshRelaySeederQueryResult {
+		const result = this.querySwarm(_nodeId, body, now);
+		if (!result.ok) return result;
+		const seeders: Array<MeshSeederQueryEntry> = [];
+		for (const peer of result.peers) {
+			if (peer.role === 'seed') seeders.push({nodeId: peer.nodeId, descriptor: peer.descriptor});
+		}
+		return {ok: true, seeders};
+	}
+
+	announceSwarm(nodeId: string, body: unknown, now: Date = this.now()): MeshRelaySwarmAnnounceResult {
+		if (!this.config.enabled) return failed(404, 'mesh_relay_disabled');
+		if (!isRecord(body)) return failed(400, 'invalid_request');
+		if (body.role !== 'seed' && body.role !== 'leech') return failed(400, 'invalid_role');
+		const result = this.announceSwarmEntry(nodeId, body, body.role, now);
+		if (!result.ok) return result;
+		return {ok: true, expiresAt: result.expiresAt};
+	}
+
+	withdrawSwarm(nodeId: string, body: unknown, now: Date = this.now()): {ok: true; removed: boolean} | MeshRelayFailure {
+		if (!this.config.enabled) return failed(404, 'mesh_relay_disabled');
+		if (!isRecord(body)) return failed(400, 'invalid_request');
+		if (typeof body.content_key !== 'string' || !MESH_SEEDER_CONTENT_KEY_PATTERN.test(body.content_key)) {
+			return failed(400, 'invalid_content_key');
+		}
+		return {ok: true, removed: this.swarms.withdraw(nodeId, body.content_key, now.getTime())};
+	}
+
+	querySwarm(_nodeId: string, body: unknown, now: Date = this.now()): MeshRelaySwarmQueryResult {
+		if (!this.config.enabled) return failed(404, 'mesh_relay_disabled');
+		if (!isRecord(body)) return failed(400, 'invalid_request');
+		if (typeof body.content_key !== 'string' || !MESH_SEEDER_CONTENT_KEY_PATTERN.test(body.content_key)) {
+			return failed(400, 'invalid_content_key');
+		}
+		return {ok: true, peers: this.swarms.query(body.content_key, now.getTime())};
+	}
+
+	private announceSwarmEntry(
+		nodeId: string,
+		body: unknown,
+		role: MeshSwarmRole,
+		now: Date,
+	): MeshRelaySwarmAnnounceResult {
+		if (!this.config.enabled) return failed(404, 'mesh_relay_disabled');
+		if (!isRecord(body)) return failed(400, 'invalid_request');
+		if (typeof body.content_key !== 'string' || !MESH_SEEDER_CONTENT_KEY_PATTERN.test(body.content_key)) {
+			return failed(400, 'invalid_content_key');
+		}
+		if (typeof body.descriptor !== 'string' || body.descriptor.length === 0) {
+			return failed(400, 'invalid_descriptor');
+		}
+		const descriptor = body.descriptor;
+		try {
+			const parsed = JSON.parse(descriptor) as unknown;
+			if (!isRecord(parsed)) return failed(400, 'invalid_descriptor');
+		} catch {
+			return failed(400, 'invalid_descriptor');
+		}
+		let bitfield: string | undefined;
+		if (body.bitfield !== undefined) {
+			if (typeof body.bitfield !== 'string') return failed(400, 'invalid_bitfield');
+			bitfield = body.bitfield;
+		}
+		const result = this.swarms.announce(nodeId, body.content_key, role, descriptor, bitfield, now.getTime());
+		if (!result.ok) {
+			const reason = role === 'seed' && result.reason === 'too_many_peers' ? 'too_many_seeders' : result.reason;
+			return failed(result.status, reason);
+		}
+		return {ok: true, expiresAt: result.expiresAt};
+	}
+
 	async cleanup(now: Date = this.now()): Promise<MeshRelayCleanupResult> {
 		if (!this.config.enabled) return {deleted: 0, expired: 0};
 		this.signals.purgeExpired();
+		this.swarms.cleanup(now.getTime());
 		const persisted = await this.repository.listNodes();
 		const origins = new Set<string>();
 		for (const seed of this.config.staticNodes) origins.add(seed.nodeId);

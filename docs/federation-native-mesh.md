@@ -169,12 +169,19 @@ Tipos mínimos para la primera etapa:
 - `group.invite`, `group.member.add`, `group.member.remove`
 - `group.key.envelope`, `group.key.rotate`
 - `group.meta.update`
+- `attachment.chunk`, `user.traffic_visibility`
 
 En la implementación actual los adjuntos viajan como metadatos en
 `message.create` y como eventos `attachment.chunk` cifrados con la clave del
 espacio. El cifrado por objeto y el almacenamiento fuera del log siguen siendo
 una optimización pendiente para adjuntos grandes o de larga retención; también
 faltan controles de guild/canal.
+
+`user.traffic_visibility` permite que cada miembro pida ocultar sus indicadores
+de tráfico en los demás nodos. El estado es global por usuario: gana el
+`updated_at` más reciente entre espacios y, en empate, `visible=false`. Los
+eventos de visibilidad no cuentan como tráfico de usuario; los indicadores
+siguen derivándose de eventos del log y no representan bytes reales de red.
 
 ### 4.3 Orden y convergencia
 

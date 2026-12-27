@@ -38,6 +38,9 @@ interface MappingHelpers {
 	getGuildCounts: (guildId: GuildID) => Promise<{
 		memberCount: number;
 		presenceCount: number;
+		emojiCount: number;
+		stickerCount: number;
+		textChannelCount: number;
 	}>;
 	gatewayService: IGatewayService;
 }

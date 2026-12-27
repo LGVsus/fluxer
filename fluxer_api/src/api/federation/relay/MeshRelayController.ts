@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {getMeshRelayConfig} from '@app/api/federation/relay/MeshRelayConfig';
-import {getMeshRelayService} from '@app/api/middleware/ServiceSingletons';
+import {getMeshInboxService, getMeshRelayService} from '@app/api/middleware/ServiceSingletons';
 import {RateLimitMiddleware} from '@app/api/middleware/RateLimitMiddleware';
 import {RateLimitConfigs} from '@app/api/RateLimitConfig';
 import {isMeshStream, type MeshStream} from '@app/api/federation/mesh/MeshEvent';
@@ -50,7 +50,7 @@ async function authenticateSignedRequest(ctx: Context<HonoEnv>, rawBody: string)
 }
 
 export function MeshRelayController(app: HonoApp) {
-	app.post('/relay/v2/nodes', RateLimitMiddleware(RateLimitConfigs.ACTIVITY_PUB_DOCUMENT), async (ctx) => {
+	app.post('/relay/v2/nodes', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_NODE), async (ctx) => {
 		const config = getMeshRelayConfig();
 		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
 		const rawBody = await readRawBody(ctx, config.maxEventBytes);
@@ -70,7 +70,7 @@ export function MeshRelayController(app: HonoApp) {
 
 	app.post(
 		'/relay/v2/nodes/revoke',
-		RateLimitMiddleware(RateLimitConfigs.ACTIVITY_PUB_DOCUMENT),
+		RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_NODE),
 		async (ctx) => {
 			const config = getMeshRelayConfig();
 			if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
@@ -87,7 +87,57 @@ export function MeshRelayController(app: HonoApp) {
 		},
 	);
 
-	app.post('/relay/v2/events', RateLimitMiddleware(RateLimitConfigs.ACTIVITY_PUB_DOCUMENT), async (ctx) => {
+	app.post('/relay/v2/inbox/enqueue', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_SYNC), async (ctx) => {
+		const config = getMeshRelayConfig();
+		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
+		const rawBody = await readRawBody(ctx, config.maxEventBytes);
+		if (rawBody === null) return ctx.json({error: 'payload_too_large'}, 413);
+		const auth = await authenticateSignedRequest(ctx, rawBody);
+		if (!auth.ok) return ctx.json({error: auth.reason}, auth.status as ContentfulStatusCode);
+		const parsed = parseJsonBody(rawBody);
+		if (!parsed.ok) return ctx.json({error: 'invalid_json'}, 400);
+		const result = await getMeshInboxService().enqueue(auth.node.nodeId, parsed.body);
+		if (!result.ok) return ctx.json({error: result.reason}, result.status as ContentfulStatusCode);
+		return ctx.json(
+			{
+				ok: true,
+				duplicate: result.duplicate,
+				target_count: result.targetCount,
+				expires_at: result.expiresAt.toISOString(),
+			},
+			result.duplicate ? 200 : 202,
+		);
+	});
+
+	app.post('/relay/v2/inbox/pull', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_SYNC), async (ctx) => {
+		const config = getMeshRelayConfig();
+		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
+		const rawBody = await readRawBody(ctx, config.maxEventBytes);
+		if (rawBody === null) return ctx.json({error: 'payload_too_large'}, 413);
+		const auth = await authenticateSignedRequest(ctx, rawBody);
+		if (!auth.ok) return ctx.json({error: auth.reason}, auth.status as ContentfulStatusCode);
+		const parsed = parseJsonBody(rawBody);
+		if (!parsed.ok) return ctx.json({error: 'invalid_json'}, 400);
+		const result = await getMeshInboxService().pull(auth.node.nodeId, parsed.body);
+		if (!result.ok) return ctx.json({error: result.reason}, result.status as ContentfulStatusCode);
+		return ctx.json({ok: true, entries: result.entries, has_more: result.hasMore});
+	});
+
+	app.post('/relay/v2/inbox/ack', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_SYNC), async (ctx) => {
+		const config = getMeshRelayConfig();
+		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
+		const rawBody = await readRawBody(ctx, config.maxEventBytes);
+		if (rawBody === null) return ctx.json({error: 'payload_too_large'}, 413);
+		const auth = await authenticateSignedRequest(ctx, rawBody);
+		if (!auth.ok) return ctx.json({error: auth.reason}, auth.status as ContentfulStatusCode);
+		const parsed = parseJsonBody(rawBody);
+		if (!parsed.ok) return ctx.json({error: 'invalid_json'}, 400);
+		const result = await getMeshInboxService().ack(auth.node.nodeId, parsed.body);
+		if (!result.ok) return ctx.json({error: result.reason}, result.status as ContentfulStatusCode);
+		return ctx.json({ok: true, remaining: result.remaining, deleted: result.deleted});
+	});
+
+	app.post('/relay/v2/events', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_SYNC), async (ctx) => {
 		const config = getMeshRelayConfig();
 		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
 		const rawBody = await readRawBody(ctx, config.maxEventBytes);
@@ -101,7 +151,7 @@ export function MeshRelayController(app: HonoApp) {
 		return ctx.json({ok: true, duplicate: result.duplicate}, 202);
 	});
 
-	app.post('/relay/v2/pull', RateLimitMiddleware(RateLimitConfigs.ACTIVITY_PUB_DOCUMENT), async (ctx) => {
+	app.post('/relay/v2/pull', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_SYNC), async (ctx) => {
 		const config = getMeshRelayConfig();
 		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
 		const rawBody = await readRawBody(ctx, config.maxEventBytes);
@@ -149,7 +199,7 @@ export function MeshRelayController(app: HonoApp) {
 		});
 	});
 
-	app.post('/relay/v2/signal/send', RateLimitMiddleware(RateLimitConfigs.ACTIVITY_PUB_DOCUMENT), async (ctx) => {
+	app.post('/relay/v2/signal/send', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_SIGNAL), async (ctx) => {
 		const config = getMeshRelayConfig();
 		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
 		const rawBody = await readRawBody(ctx, config.maxEventBytes);
@@ -168,7 +218,7 @@ export function MeshRelayController(app: HonoApp) {
 		return ctx.json({ok: true}, 202);
 	});
 
-	app.post('/relay/v2/signal/poll', RateLimitMiddleware(RateLimitConfigs.ACTIVITY_PUB_DOCUMENT), async (ctx) => {
+	app.post('/relay/v2/signal/poll', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_SIGNAL), async (ctx) => {
 		const config = getMeshRelayConfig();
 		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
 		const rawBody = await readRawBody(ctx, config.maxEventBytes);
@@ -195,7 +245,105 @@ export function MeshRelayController(app: HonoApp) {
 		});
 	});
 
-	app.post('/relay/v2/ack', RateLimitMiddleware(RateLimitConfigs.ACTIVITY_PUB_DOCUMENT), async (ctx) => {
+	app.post('/relay/v2/seeders/announce', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_SEEDERS), async (ctx) => {
+		const config = getMeshRelayConfig();
+		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
+		const rawBody = await readRawBody(ctx, config.maxEventBytes);
+		if (rawBody === null) return ctx.json({error: 'payload_too_large'}, 413);
+		const auth = await authenticateSignedRequest(ctx, rawBody);
+		if (!auth.ok) return ctx.json({error: auth.reason}, auth.status as ContentfulStatusCode);
+		const parsed = parseJsonBody(rawBody);
+		if (!parsed.ok) return ctx.json({error: 'invalid_json'}, 400);
+		const result = await getMeshRelayService().announceSeeder(auth.node.nodeId, parsed.body);
+		if (!result.ok) return ctx.json({error: result.reason}, result.status as ContentfulStatusCode);
+		return ctx.json({ok: true, expires_at: result.expiresAt});
+	});
+
+	app.post('/relay/v2/seeders/withdraw', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_SEEDERS), async (ctx) => {
+		const config = getMeshRelayConfig();
+		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
+		const rawBody = await readRawBody(ctx, config.maxEventBytes);
+		if (rawBody === null) return ctx.json({error: 'payload_too_large'}, 413);
+		const auth = await authenticateSignedRequest(ctx, rawBody);
+		if (!auth.ok) return ctx.json({error: auth.reason}, auth.status as ContentfulStatusCode);
+		const parsed = parseJsonBody(rawBody);
+		if (!parsed.ok) return ctx.json({error: 'invalid_json'}, 400);
+		const result = await getMeshRelayService().withdrawSeeder(auth.node.nodeId, parsed.body);
+		if (!result.ok) return ctx.json({error: result.reason}, result.status as ContentfulStatusCode);
+		return ctx.json({ok: true, removed: result.removed});
+	});
+
+	app.post('/relay/v2/seeders/query', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_SEEDERS), async (ctx) => {
+		const config = getMeshRelayConfig();
+		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
+		const rawBody = await readRawBody(ctx, config.maxEventBytes);
+		if (rawBody === null) return ctx.json({error: 'payload_too_large'}, 413);
+		const auth = await authenticateSignedRequest(ctx, rawBody);
+		if (!auth.ok) return ctx.json({error: auth.reason}, auth.status as ContentfulStatusCode);
+		const parsed = parseJsonBody(rawBody);
+		if (!parsed.ok) return ctx.json({error: 'invalid_json'}, 400);
+		const result = await getMeshRelayService().querySeeders(auth.node.nodeId, parsed.body);
+		if (!result.ok) return ctx.json({error: result.reason}, result.status as ContentfulStatusCode);
+		return ctx.json({
+			ok: true,
+			seeders: result.seeders.map((seeder) => ({
+				node_id: seeder.nodeId,
+				descriptor: seeder.descriptor,
+			})),
+		});
+	});
+
+	app.post('/relay/v2/swarms/announce', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_SEEDERS), async (ctx) => {
+		const config = getMeshRelayConfig();
+		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
+		const rawBody = await readRawBody(ctx, config.maxEventBytes);
+		if (rawBody === null) return ctx.json({error: 'payload_too_large'}, 413);
+		const auth = await authenticateSignedRequest(ctx, rawBody);
+		if (!auth.ok) return ctx.json({error: auth.reason}, auth.status as ContentfulStatusCode);
+		const parsed = parseJsonBody(rawBody);
+		if (!parsed.ok) return ctx.json({error: 'invalid_json'}, 400);
+		const result = await getMeshRelayService().announceSwarm(auth.node.nodeId, parsed.body);
+		if (!result.ok) return ctx.json({error: result.reason}, result.status as ContentfulStatusCode);
+		return ctx.json({ok: true, expires_at: result.expiresAt});
+	});
+
+	app.post('/relay/v2/swarms/withdraw', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_SEEDERS), async (ctx) => {
+		const config = getMeshRelayConfig();
+		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
+		const rawBody = await readRawBody(ctx, config.maxEventBytes);
+		if (rawBody === null) return ctx.json({error: 'payload_too_large'}, 413);
+		const auth = await authenticateSignedRequest(ctx, rawBody);
+		if (!auth.ok) return ctx.json({error: auth.reason}, auth.status as ContentfulStatusCode);
+		const parsed = parseJsonBody(rawBody);
+		if (!parsed.ok) return ctx.json({error: 'invalid_json'}, 400);
+		const result = await getMeshRelayService().withdrawSwarm(auth.node.nodeId, parsed.body);
+		if (!result.ok) return ctx.json({error: result.reason}, result.status as ContentfulStatusCode);
+		return ctx.json({ok: true, removed: result.removed});
+	});
+
+	app.post('/relay/v2/swarms/query', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_SEEDERS), async (ctx) => {
+		const config = getMeshRelayConfig();
+		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
+		const rawBody = await readRawBody(ctx, config.maxEventBytes);
+		if (rawBody === null) return ctx.json({error: 'payload_too_large'}, 413);
+		const auth = await authenticateSignedRequest(ctx, rawBody);
+		if (!auth.ok) return ctx.json({error: auth.reason}, auth.status as ContentfulStatusCode);
+		const parsed = parseJsonBody(rawBody);
+		if (!parsed.ok) return ctx.json({error: 'invalid_json'}, 400);
+		const result = await getMeshRelayService().querySwarm(auth.node.nodeId, parsed.body);
+		if (!result.ok) return ctx.json({error: result.reason}, result.status as ContentfulStatusCode);
+		return ctx.json({
+			ok: true,
+			peers: result.peers.map((peer) => ({
+				node_id: peer.nodeId,
+				role: peer.role,
+				...(peer.bitfield === undefined ? {} : {bitfield: peer.bitfield}),
+				descriptor: peer.descriptor,
+			})),
+		});
+	});
+
+	app.post('/relay/v2/ack', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_SYNC), async (ctx) => {
 		const config = getMeshRelayConfig();
 		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
 		const rawBody = await readRawBody(ctx, config.maxEventBytes);
@@ -216,7 +364,7 @@ export function MeshRelayController(app: HonoApp) {
 		return ctx.json({ok: true, acked_seq: result.ackedSeq});
 	});
 
-	app.post('/relay/v2/resync', RateLimitMiddleware(RateLimitConfigs.ACTIVITY_PUB_DOCUMENT), async (ctx) => {
+	app.post('/relay/v2/resync', RateLimitMiddleware(RateLimitConfigs.MESH_RELAY_SYNC), async (ctx) => {
 		const config = getMeshRelayConfig();
 		if (!config.enabled) return ctx.json({error: 'mesh_relay_disabled'}, 404);
 		const rawBody = await readRawBody(ctx, config.maxEventBytes);

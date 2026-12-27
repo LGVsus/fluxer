@@ -70,6 +70,37 @@ const MESSAGES_FROM_BLOCKED_USERS_DONT_SHOW_DESCRIPTOR = msg({
 	comment: 'Settings search entry description. One-line summary of what the setting controls.',
 });
 
+const MESH_NETWORK_DESCRIPTOR = msg({
+	message: 'Experimental peer-to-peer mesh',
+	comment: 'Settings search entry label for opting this device into the encrypted peer-to-peer mesh.',
+});
+const MESH_DESCRIPTOR = msg({
+	message: 'Mesh',
+	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
+});
+const P2P_DESCRIPTOR = msg({
+	message: 'P2P',
+	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
+});
+const PEER_TO_PEER_DESCRIPTOR = msg({
+	message: 'Peer-to-peer',
+	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
+});
+const END_TO_END_ENCRYPTION_DESCRIPTOR = msg({
+	message: 'End-to-end encryption',
+	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
+});
+const E2EE_DESCRIPTOR = msg({
+	message: 'E2EE',
+	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
+});
+const MESH_NETWORK_DESCRIPTION_DESCRIPTOR = msg({
+	message:
+		'Stores an encrypted device key in this browser for encrypted peer-to-peer messaging. A temporary central queue holds encrypted messages and thumbnails until recipient devices receive them or they expire. Full attachments are transferred peer-to-peer. Other participants and the server cannot scan or moderate mesh contents.',
+	comment:
+		'Settings search entry description and consent warning for opting into the experimental encrypted peer-to-peer mesh.',
+});
+
 export const advancedSettingsIndex: Array<SearchableSettingDescriptor> = [
 	{
 		id: 'advanced-unread-badge-customization',
@@ -113,6 +144,24 @@ export const advancedSettingsIndex: Array<SearchableSettingDescriptor> = [
 		audience: 'advanced',
 		tags: ['chat'],
 		addedAt: '2026-10-24T00:00:00.000Z',
+		badges: ['experimental'],
+	},
+	{
+		id: 'advanced-mesh-network',
+		tabType: 'advanced_settings',
+		label: MESH_NETWORK_DESCRIPTOR,
+		keywords: [
+			MESH_DESCRIPTOR,
+			P2P_DESCRIPTOR,
+			PEER_TO_PEER_DESCRIPTOR,
+			END_TO_END_ENCRYPTION_DESCRIPTOR,
+			E2EE_DESCRIPTOR,
+			EXPERIMENTAL_DESCRIPTOR,
+		],
+		description: MESH_NETWORK_DESCRIPTION_DESCRIPTOR,
+		audience: 'advanced',
+		tags: ['privacy', 'chat'],
+		addedAt: '2026-12-27T00:00:00.000Z',
 		badges: ['experimental'],
 	},
 ];

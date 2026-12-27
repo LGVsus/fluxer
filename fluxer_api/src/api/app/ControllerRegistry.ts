@@ -22,6 +22,7 @@ import {FavoriteGifController} from '@app/api/favorite_gif/FavoriteGifController
 import {FavoriteMemeController} from '@app/api/favorite_meme/FavoriteMemeController';
 import {FavoritesController} from '@app/api/favorites/FavoritesController';
 import {FederationController} from '@app/api/federation/FederationController';
+import {MeshDeviceController} from '@app/api/federation/relay/MeshDeviceController';
 import {RelayController} from '@app/api/federation/relay/RelayController';
 import {MeshRelayController} from '@app/api/federation/relay/MeshRelayController';
 import {GatewayController} from '@app/api/gateway/GatewayController';
@@ -78,6 +79,7 @@ export function registerControllers(routes: HonoApp, config: APIConfig): void {
 	FederationController(routes);
 	RelayController(routes);
 	MeshRelayController(routes);
+	MeshDeviceController(routes);
 	InviteController(routes);
 	ReadStateController(routes);
 	ReportController(routes);

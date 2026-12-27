@@ -664,3 +664,55 @@ describe('MeshRelayService signaling', () => {
 		expect(repository.events.get(NODE_B.nodeId)?.size ?? 0).toBe(0);
 	});
 });
+
+describe('MeshRelayService swarms', () => {
+	it('announces and queries seed and leech peers with legacy seeder compatibility', () => {
+		const {service} = makeService(new MemoryMeshRelayRepository());
+		const contentKey = 'c'.repeat(64);
+		const bitfield = Buffer.from([0b10100000]).toString('base64url');
+		const descriptor = JSON.stringify({v: 1, chunk_size: 262144, chunks: 3});
+
+		expect(service.announceSeeder(NODE_A.nodeId, {content_key: contentKey, descriptor})).toMatchObject({ok: true});
+		expect(
+			service.announceSwarm(NODE_B.nodeId, {content_key: contentKey, role: 'leech', bitfield, descriptor}),
+		).toMatchObject({ok: true});
+
+		expect(service.querySeeders(NODE_A.nodeId, {content_key: contentKey})).toEqual({
+			ok: true,
+			seeders: [{nodeId: NODE_A.nodeId, descriptor}],
+		});
+		expect(service.querySwarm(NODE_A.nodeId, {content_key: contentKey})).toEqual({
+			ok: true,
+			peers: [
+				{nodeId: NODE_A.nodeId, role: 'seed', descriptor},
+				{nodeId: NODE_B.nodeId, role: 'leech', bitfield, descriptor},
+			],
+		});
+		expect(service.withdrawSwarm(NODE_B.nodeId, {content_key: contentKey})).toEqual({ok: true, removed: true});
+		expect(service.querySwarm(NODE_A.nodeId, {content_key: contentKey})).toEqual({
+			ok: true,
+			peers: [{nodeId: NODE_A.nodeId, role: 'seed', descriptor}],
+		});
+	});
+
+	it('rejects invalid swarm roles, descriptors and bitfields', () => {
+		const {service} = makeService(new MemoryMeshRelayRepository());
+		const contentKey = 'd'.repeat(64);
+		expect(service.announceSwarm(NODE_A.nodeId, {content_key: contentKey, descriptor: '{}'})).toEqual({
+			ok: false,
+			reason: 'invalid_role',
+			status: 400,
+		});
+		expect(
+			service.announceSwarm(NODE_A.nodeId, {content_key: contentKey, role: 'seed', descriptor: 'not-json'}),
+		).toEqual({ok: false, reason: 'invalid_descriptor', status: 400});
+		expect(
+			service.announceSwarm(NODE_A.nodeId, {
+				content_key: contentKey,
+				role: 'leech',
+				bitfield: 'not base64!',
+				descriptor: '{}',
+			}),
+		).toEqual({ok: false, reason: 'invalid_bitfield', status: 400});
+	});
+});

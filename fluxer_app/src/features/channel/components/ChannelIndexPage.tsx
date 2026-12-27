@@ -6,8 +6,11 @@ import {GuildChannelView} from '@app/features/channel/components/channel_view/Gu
 import {MatureContentChannelGate} from '@app/features/channel/components/MatureContentChannelGate';
 import Channels from '@app/features/channel/state/Channels';
 import GuildMatureContentAgree, {MatureContentGateReason} from '@app/features/guild/state/GuildMatureContentAgree';
+import {MeshRuntimeGate} from '@app/features/mesh/components/MeshRuntimeGate';
+import MeshRuntimeStatus from '@app/features/mesh/MeshRuntimeStatus';
 import * as NavigationCommands from '@app/features/navigation/commands/NavigationCommands';
 import {useLocation, useParams} from '@app/features/platform/components/router/RouterReact';
+import AdvancedSettings from '@app/features/user/state/AdvancedSettings';
 import {FAVORITES_GUILD_ID} from '@fluxer/constants/src/AppConstants';
 import {ChannelTypes} from '@fluxer/constants/src/ChannelConstants';
 import {observer} from 'mobx-react-lite';
@@ -70,6 +73,9 @@ export const ChannelIndexPage = observer(() => {
 	}
 	if (channel && (channel.type === ChannelTypes.GUILD_CATEGORY || channel.type === ChannelTypes.GUILD_LINK)) {
 		return null;
+	}
+	if (AdvancedSettings.meshEnabled && channel && !MeshRuntimeStatus.hasActiveDevice) {
+		return <MeshRuntimeGate />;
 	}
 	if (channel?.isPrivate()) {
 		return <DMChannelView channelId={channelId} data-flx="channel.channel-index-page.dm-channel-view" />;

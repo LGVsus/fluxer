@@ -55,6 +55,11 @@ export const GuildInviteResponse = InviteResponseBase.extend({
 	channel: z.lazy(() => ChannelPartialResponse).describe('The channel this invite is for'),
 	member_count: Int32Type.describe('The approximate total member count of the guild'),
 	presence_count: Int32Type.describe('The approximate online member count of the guild'),
+	emoji_count: Int32Type.optional().describe('The number of custom emojis available in the guild'),
+	sticker_count: Int32Type.optional().describe('The number of custom stickers available in the guild'),
+	text_channel_count: Int32Type.optional().describe(
+		'The number of text and announcement channels in the guild, used to estimate local history storage',
+	),
 });
 
 export type GuildInviteResponse = z.infer<typeof GuildInviteResponse>;

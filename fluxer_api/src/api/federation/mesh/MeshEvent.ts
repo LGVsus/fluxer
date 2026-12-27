@@ -42,7 +42,8 @@ export type MeshEventContentType =
 	| 'group.member.remove'
 	| 'group.key.envelope'
 	| 'group.key.rotate'
-	| 'group.meta.update';
+	| 'group.meta.update'
+	| 'user.traffic_visibility';
 
 export type MeshEventContent = {
 	type: MeshEventContentType;
@@ -160,7 +161,8 @@ export function isMeshEventContentType(value: unknown): value is MeshEventConten
 		value === 'group.member.remove' ||
 		value === 'group.key.envelope' ||
 		value === 'group.key.rotate' ||
-		value === 'group.meta.update'
+		value === 'group.meta.update' ||
+		value === 'user.traffic_visibility'
 	);
 }
 

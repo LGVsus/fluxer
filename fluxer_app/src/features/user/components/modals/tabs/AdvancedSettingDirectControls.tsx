@@ -48,6 +48,7 @@ import {
 import {
 	ExpressionCloneShortcutsControl,
 	HideBlockedMessagesControl,
+	MeshNetworkControl,
 	UnreadBadgeCustomizationControl,
 } from '@app/features/user/components/modals/tabs/advanced_settings_tab/AdvancedExperimentalControls';
 import {
@@ -106,6 +107,7 @@ export const DIRECT_CONTROL_ITEM_IDS = new Set([
 	'advanced-unread-badge-customization',
 	'advanced-expression-clone-shortcuts',
 	'advanced-hide-blocked-messages',
+	'advanced-mesh-network',
 	'client-developer-mode',
 	'accessibility-stay-interactive-unfocused',
 	'advanced-native-title-bar',
@@ -150,6 +152,7 @@ export const COMPACT_SWITCH_CONTROL_ITEM_IDS = new Set([
 	'advanced-unread-badge-customization',
 	'advanced-expression-clone-shortcuts',
 	'advanced-hide-blocked-messages',
+	'advanced-mesh-network',
 	'client-developer-mode',
 	'accessibility-stay-interactive-unfocused',
 	'advanced-native-title-bar',
@@ -347,6 +350,10 @@ export const AdvancedSettingControl = observer(({item}: {item: SearchableSetting
 		case 'advanced-hide-blocked-messages':
 			return (
 				<HideBlockedMessagesControl data-flx="user.advanced-setting-direct-controls.advanced-setting-control.hide-blocked-messages-control" />
+			);
+		case 'advanced-mesh-network':
+			return (
+				<MeshNetworkControl data-flx="user.advanced-setting-direct-controls.advanced-setting-control.mesh-network-control" />
 			);
 		case 'client-developer-mode':
 			return (

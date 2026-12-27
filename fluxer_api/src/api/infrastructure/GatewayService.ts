@@ -647,11 +647,17 @@ export class GatewayService {
 	async getGuildCounts(guildId: GuildID): Promise<{
 		memberCount: number;
 		presenceCount: number;
+		emojiCount: number;
+		stickerCount: number;
+		textChannelCount: number;
 	}> {
 		const result = await this.call<{
 			member_count?: unknown;
 			presence_count?: unknown;
 			online_count?: unknown;
+			emoji_count?: unknown;
+			sticker_count?: unknown;
+			text_channel_count?: unknown;
 		}>('guild.get_counts', {
 			guild_id: guildId.toString(),
 		});
@@ -667,9 +673,14 @@ export class GatewayService {
 		if (presenceCount === null) {
 			throw new BadGatewayError();
 		}
+		const countOrZero = (value: unknown): number =>
+			typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
 		return {
 			memberCount: result.member_count,
 			presenceCount,
+			emojiCount: countOrZero(result.emoji_count),
+			stickerCount: countOrZero(result.sticker_count),
+			textChannelCount: countOrZero(result.text_channel_count),
 		};
 	}
 

@@ -42,6 +42,24 @@ export const ExpressionCloneShortcutsControl = observer(() => {
 	);
 });
 
+const ENABLE_MESH_NETWORK_DESCRIPTOR = msg({
+	message: 'Enable experimental peer-to-peer mesh',
+	comment: 'Short label for the experimental advanced setting that opts this device into the encrypted peer-to-peer mesh.',
+});
+
+export const MeshNetworkControl = observer(() => {
+	const {i18n} = useLingui();
+	return (
+		<Switch
+			ariaLabel={i18n._(ENABLE_MESH_NETWORK_DESCRIPTOR)}
+			value={AdvancedSettings.meshEnabled}
+			onChange={AdvancedSettings.setMeshEnabled}
+			compact
+			data-flx="user.advanced-settings-tab.switch.mesh-network"
+		/>
+	);
+});
+
 const HIDE_BLOCKED_MESSAGES_DESCRIPTOR = msg({
 	message: 'Hide messages from blocked users',
 	comment: 'Short label for the experimental advanced setting.',

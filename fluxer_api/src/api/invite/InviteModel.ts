@@ -27,6 +27,9 @@ interface MapInviteToGuildInviteResponseParams {
 	getGuildCounts: (guildId: GuildID) => Promise<{
 		memberCount: number;
 		presenceCount: number;
+		emojiCount: number;
+		stickerCount: number;
+		textChannelCount: number;
 	}>;
 	gatewayService: IGatewayService;
 }
@@ -75,6 +78,9 @@ export async function mapInviteToGuildInviteResponse({
 		inviter,
 		member_count: counts.memberCount,
 		presence_count: counts.presenceCount,
+		emoji_count: counts.emojiCount,
+		sticker_count: counts.stickerCount,
+		text_channel_count: counts.textChannelCount,
 		expires_at: expiresAt?.toISOString() ?? null,
 		temporary: invite.temporary,
 	};

@@ -51,6 +51,11 @@ function runAccountReadyWork(userId: string): void {
 		.catch((error) => {
 			logger.warn('Failed to run the passkey migration check after READY', error);
 		});
+	void import('@app/features/app/state/MeshWebRuntimeCoordinator')
+		.then((module) => module.activateMeshRuntimeForAccount(userId))
+		.catch((error) => {
+			logger.warn('Failed to start the Mesh runtime after READY', error);
+		});
 	if (isDesktop()) {
 		void import('@app/features/voice/utils/GpuEncoderCapabilities')
 			.then((module) => module.prewarmGpuEncoderReport())
