@@ -27,12 +27,8 @@ describe('loadMeshRelayConfig', () => {
 
 	it('defaults to enabled on self-hosted deployments unless explicitly disabled', () => {
 		expect(loadMeshRelayConfig({FLUXER_SELF_HOSTED: 'true'}).enabled).toBe(true);
-		expect(
-			loadMeshRelayConfig({FLUXER_SELF_HOSTED: 'true', FLUXER_RELAY_MESH_ENABLED: 'false'}).enabled,
-		).toBe(false);
-		expect(
-			loadMeshRelayConfig({FLUXER_SELF_HOSTED: 'false', FLUXER_RELAY_MESH_ENABLED: 'true'}).enabled,
-		).toBe(true);
+		expect(loadMeshRelayConfig({FLUXER_SELF_HOSTED: 'true', FLUXER_RELAY_MESH_ENABLED: 'false'}).enabled).toBe(false);
+		expect(loadMeshRelayConfig({FLUXER_SELF_HOSTED: 'false', FLUXER_RELAY_MESH_ENABLED: 'true'}).enabled).toBe(true);
 	});
 
 	it('loads a verified static node allowlist', () => {

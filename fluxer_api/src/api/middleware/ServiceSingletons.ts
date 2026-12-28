@@ -29,8 +29,6 @@ import {FederationOutboxRepository} from '@app/api/federation/FederationOutboxRe
 import {FederationOutboxService} from '@app/api/federation/FederationOutboxService';
 import {FederationRemoteRepository} from '@app/api/federation/FederationRemoteRepository';
 import {HttpFederationTransport} from '@app/api/federation/FederationTransport';
-import {getRelayConfig} from '@app/api/federation/relay/RelayConfig';
-import {getMeshRelayConfig} from '@app/api/federation/relay/MeshRelayConfig';
 import {MeshDeviceAudienceResolver} from '@app/api/federation/relay/MeshDeviceAudienceResolver';
 import {MeshDeviceRepository} from '@app/api/federation/relay/MeshDeviceRepository';
 import {MeshDeviceService} from '@app/api/federation/relay/MeshDeviceService';
@@ -38,8 +36,10 @@ import {NatsMeshMessageJobPublisher} from '@app/api/federation/relay/MeshInboxPu
 import {MeshInboxPushService} from '@app/api/federation/relay/MeshInboxPushService';
 import {MeshInboxRepository} from '@app/api/federation/relay/MeshInboxRepository';
 import {MeshInboxService} from '@app/api/federation/relay/MeshInboxService';
+import {getMeshRelayConfig} from '@app/api/federation/relay/MeshRelayConfig';
 import {MeshRelayRepository} from '@app/api/federation/relay/MeshRelayRepository';
 import {MeshRelayService} from '@app/api/federation/relay/MeshRelayService';
+import {getRelayConfig} from '@app/api/federation/relay/RelayConfig';
 import {RelayRepository} from '@app/api/federation/relay/RelayRepository';
 import {RelayService} from '@app/api/federation/relay/RelayService';
 import {RelaySyncCursor} from '@app/api/federation/relay/RelaySyncCursor';
@@ -263,8 +263,7 @@ export const getMeshDeviceService = singleton(
 				guildRepository: getGuildRepository(),
 			}),
 			registry: {
-				activateNode: (nodeId, publicKey, now) =>
-					getMeshRelayService().activateDeviceNode(nodeId, publicKey, now),
+				activateNode: (nodeId, publicKey, now) => getMeshRelayService().activateDeviceNode(nodeId, publicKey, now),
 				revokeNode: (nodeId, now) => getMeshRelayService().revokeDeviceNode(nodeId, now),
 				isActiveNode: (nodeId) => getMeshRelayService().isActiveNode(nodeId),
 			},

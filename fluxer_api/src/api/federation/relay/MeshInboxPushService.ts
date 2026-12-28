@@ -4,15 +4,9 @@ import {type ChannelID, createChannelID} from '@app/api/BrandedTypes';
 import type {MeshDeviceRow} from '@app/api/database/types/MeshDeviceTypes';
 import type {MeshInboxMessageRow} from '@app/api/database/types/MeshInboxTypes';
 import type {IMeshDeviceRepository} from '@app/api/federation/relay/MeshDeviceRepository';
-import type {
-	MeshMessageJobPublisher,
-	MeshPushMessageJob,
-} from '@app/api/federation/relay/MeshInboxPushPublisher';
+import type {MeshMessageJobPublisher, MeshPushMessageJob} from '@app/api/federation/relay/MeshInboxPushPublisher';
 import type {IMeshInboxRepository} from '@app/api/federation/relay/MeshInboxRepository';
-import {
-	type MeshInboxLogger,
-	parseMeshInboxTargetDevices,
-} from '@app/api/federation/relay/MeshInboxService';
+import {type MeshInboxLogger, parseMeshInboxTargetDevices} from '@app/api/federation/relay/MeshInboxService';
 import type {MeshRelayConfig} from '@app/api/federation/relay/MeshRelayConfig';
 import type {IKVProvider} from '@pkgs/kv_client/src/IKVProvider';
 
@@ -234,7 +228,7 @@ export class MeshInboxPushService {
 		for (const nodeId of targets) {
 			if (nodeId === row.sender_node_id || ackedNodeIds.has(nodeId)) continue;
 			const device = devices.get(nodeId);
-			if (!device || device.status !== 'active') continue;
+			if (device?.status !== 'active') continue;
 			const userId = device.user_id.toString();
 			if (ackedUserIds.has(userId)) continue;
 			recipients.add(userId);

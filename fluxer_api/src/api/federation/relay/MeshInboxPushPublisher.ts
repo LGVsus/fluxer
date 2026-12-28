@@ -24,9 +24,7 @@ export interface MeshPushMessageJob {
 	user_ids: Array<string>;
 }
 
-export type MeshMessageJobPublishResult =
-	| {ok: true}
-	| {ok: false; reason: string; retryable: boolean};
+export type MeshMessageJobPublishResult = {ok: true} | {ok: false; reason: string; retryable: boolean};
 
 export interface MeshMessageJobPublisher {
 	publishMessage(job: MeshPushMessageJob): Promise<MeshMessageJobPublishResult>;
@@ -48,8 +46,7 @@ function decodePublishResponse(responseText: string): MeshMessageJobPublishResul
 	}
 	const response = parsed as Record<string, unknown>;
 	if (response.ok === true) return {ok: true};
-	const reason =
-		typeof response.error === 'string' && response.error.length > 0 ? response.error : 'invalid_response';
+	const reason = typeof response.error === 'string' && response.error.length > 0 ? response.error : 'invalid_response';
 	return {ok: false, reason, retryable: !NON_RETRYABLE_REASONS.has(reason)};
 }
 

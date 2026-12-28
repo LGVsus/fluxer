@@ -71,7 +71,7 @@ jobs:
             fluxer_api/src/api/worker/WorkerTaskRegistry.ts
           )
           pnpm exec biome ci "${files[@]}"
-          pnpm exec eslint --max-warnings 0 "${files[@]}"
+          pnpm exec eslint --max-warnings 0 --no-warn-ignored "${files[@]}"
 
       - name: Typecheck API
         run: pnpm --filter fluxer_api typecheck

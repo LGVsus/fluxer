@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {canonicalizeJson} from '@app/api/federation/FederationEvent';
+import type {MeshInboxMessageRow, MeshInboxTargetRow} from '@app/api/database/types/MeshInboxTypes';
 import {sha256Tagged} from '@app/api/federation/FederationCrypto';
+import {canonicalizeJson} from '@app/api/federation/FederationEvent';
 import {isValidMeshNodeId} from '@app/api/federation/mesh/MeshCrypto';
 import {isValidMeshSpaceId} from '@app/api/federation/mesh/MeshEvent';
-import type {MeshRelayConfig} from '@app/api/federation/relay/MeshRelayConfig';
 import type {IMeshInboxRepository} from '@app/api/federation/relay/MeshInboxRepository';
-import type {
-	MeshInboxMessageRow,
-	MeshInboxTargetRow,
-} from '@app/api/database/types/MeshInboxTypes';
+import type {MeshRelayConfig} from '@app/api/federation/relay/MeshRelayConfig';
 
 export const MESH_INBOX_MAX_TARGETS = 256;
 export const MESH_INBOX_DEFAULT_PULL_LIMIT = 100;
@@ -44,13 +41,9 @@ export type MeshInboxEnqueueResult =
 	| {ok: true; duplicate: boolean; targetCount: number; expiresAt: Date}
 	| MeshInboxFailure;
 
-export type MeshInboxPullResult =
-	| {ok: true; entries: Array<MeshInboxEntry>; hasMore: boolean}
-	| MeshInboxFailure;
+export type MeshInboxPullResult = {ok: true; entries: Array<MeshInboxEntry>; hasMore: boolean} | MeshInboxFailure;
 
-export type MeshInboxAckResult =
-	| {ok: true; remaining: number; deleted: boolean}
-	| MeshInboxFailure;
+export type MeshInboxAckResult = {ok: true; remaining: number; deleted: boolean} | MeshInboxFailure;
 
 export interface MeshInboxCleanupResult {
 	expired: number;
@@ -239,11 +232,7 @@ export class MeshInboxService {
 		if (!(await this.deps.isActiveNode(nodeId))) return failed(403, 'node_revoked');
 		let limit = MESH_INBOX_DEFAULT_PULL_LIMIT;
 		if (isRecord(input) && input.limit !== undefined) {
-			if (
-				typeof input.limit !== 'number' ||
-				!Number.isSafeInteger(input.limit) ||
-				input.limit <= 0
-			) {
+			if (typeof input.limit !== 'number' || !Number.isSafeInteger(input.limit) || input.limit <= 0) {
 				return failed(400, 'invalid_limit');
 			}
 			limit = Math.min(input.limit, this.config.pullLimit);
@@ -270,7 +259,7 @@ export class MeshInboxService {
 				continue;
 			}
 			const targets = parseMeshInboxTargetDevices(message);
-			if (!targets || !targets.includes(nodeId)) {
+			if (!targets?.includes(nodeId)) {
 				await this.deleteMessageCascade(message);
 				continue;
 			}

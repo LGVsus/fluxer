@@ -2,16 +2,12 @@
 
 import {type ChannelID, createChannelID, createGuildID, createUserID} from '@app/api/BrandedTypes';
 import type {MeshDeviceRow} from '@app/api/database/types/MeshDeviceTypes';
-import type {
-	MeshInboxAckRow,
-	MeshInboxMessageRow,
-	MeshInboxTargetRow,
-} from '@app/api/database/types/MeshInboxTypes';
+import type {MeshInboxAckRow, MeshInboxMessageRow, MeshInboxTargetRow} from '@app/api/database/types/MeshInboxTypes';
 import {generateMeshSigningIdentity} from '@app/api/federation/mesh/MeshCrypto';
 import {createMeshSpaceId} from '@app/api/federation/mesh/MeshEvent';
 import type {
-	MeshMessageJobPublishResult,
 	MeshMessageJobPublisher,
+	MeshMessageJobPublishResult,
 	MeshPushMessageJob,
 } from '@app/api/federation/relay/MeshInboxPushPublisher';
 import {
@@ -170,9 +166,9 @@ function makeService(options: ServiceOptions = {}) {
 		(options.devices ?? []).map((row): [string, MeshDeviceRow] => [row.node_id, row]),
 	);
 	const channels = new Map<string, MeshInboxPushChannel>(
-		(
-			options.channels ?? [{id: createChannelID(CHANNEL_ID), guildId: createGuildID(42n)}]
-		).map((channel): [string, MeshInboxPushChannel] => [channel.id.toString(), channel]),
+		(options.channels ?? [{id: createChannelID(CHANNEL_ID), guildId: createGuildID(42n)}]).map(
+			(channel): [string, MeshInboxPushChannel] => [channel.id.toString(), channel],
+		),
 	);
 	let knownSenders = options.knownSenders ?? [SENDER];
 	const deps: MeshInboxPushServiceDeps = {
@@ -213,9 +209,7 @@ describe('MeshInboxPushService', () => {
 	it('pushes one generic job per reachable user after the grace period', async () => {
 		const repository = new MemoryInboxRepository();
 		const targets = [SENDER, SENDER_OTHER_DEVICE, RECIPIENT_A1, RECIPIENT_A2, RECIPIENT_B, RECIPIENT_INACTIVE];
-		repository.messages.push(
-			makeMessage({target_devices: JSON.stringify(targets), target_count: targets.length}),
-		);
+		repository.messages.push(makeMessage({target_devices: JSON.stringify(targets), target_count: targets.length}));
 		repository.acks.push({message_id: 'msg_push_01', target_node_id: RECIPIENT_B, acked_at: NOW});
 		const {service, kv, publisher} = makeService({
 			repository,
