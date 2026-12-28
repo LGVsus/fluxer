@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - 'fluxer_api/src/api/federation/**'
+      - 'fluxer_api/src/api/app/ControllerRegistry.ts'
       - 'fluxer_api/src/api/middleware/ServiceSingletons.ts'
       - 'fluxer_api/src/api/worker/**'
       - 'fluxer_api/vitest.federation.config.ts'
@@ -15,6 +16,7 @@ on:
       - federation-upstream
     paths:
       - 'fluxer_api/src/api/federation/**'
+      - 'fluxer_api/src/api/app/ControllerRegistry.ts'
       - 'fluxer_api/src/api/middleware/ServiceSingletons.ts'
       - 'fluxer_api/src/api/worker/**'
       - 'fluxer_api/vitest.federation.config.ts'
@@ -58,6 +60,10 @@ jobs:
           set -euo pipefail
           files=(
             fluxer_api/src/api/federation/relay/MeshInboxPushPublisher.ts
+            fluxer_api/src/api/federation/relay/MeshPushDelegationConfig.ts
+            fluxer_api/src/api/federation/relay/MeshPushDelegationConfig.test.ts
+            fluxer_api/src/api/federation/relay/MeshPushController.ts
+            fluxer_api/src/api/federation/relay/MeshPushController.test.ts
             fluxer_api/src/api/federation/relay/MeshInboxPushPublisher.test.ts
             fluxer_api/src/api/federation/relay/MeshInboxPushService.ts
             fluxer_api/src/api/federation/relay/MeshInboxPushService.test.ts
@@ -66,6 +72,7 @@ jobs:
             fluxer_api/src/api/federation/relay/MeshRelayConfig.test.ts
             fluxer_api/src/api/federation/FederationApplyService.ts
             fluxer_api/src/api/federation/FederationMirrorService.ts
+            fluxer_api/src/api/app/ControllerRegistry.ts
             fluxer_api/src/api/middleware/ServiceSingletons.ts
             fluxer_api/src/api/worker/tasks/PushMeshInbox.ts
             fluxer_api/src/api/worker/WorkerLaneConfig.ts

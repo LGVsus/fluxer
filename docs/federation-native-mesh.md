@@ -322,7 +322,13 @@ Android no mantiene una conexión permanente sin coste. El patrón previsto es:
 - el pull periódico es el respaldo si el push falla o está limitado.
 
 El relay no necesita conocer el token de push para ser ciego; puede delegar el
-aviso a un servicio de notificaciones que solo ve el identificador del nodo.
+aviso a un servicio de notificaciones que solo ve el identificador del nodo. En
+el respaldo implementado (`MeshInboxPushService`), el relay barre los mensajes
+pendientes y llama a `POST /mesh-push/inbox` del servidor central con un job
+genérico (`user_ids` + título/cuerpo fijos + URL de navegación), autenticado con
+un secreto compartido. El servidor central conserva los tokens y publica en su
+propio `fluxer_push` (`push.job.message`); el contenido cifrado nunca sale del
+cliente y el push solo despierta para hacer el pull normal.
 
 ## 6. Nodo nativo (Android)
 

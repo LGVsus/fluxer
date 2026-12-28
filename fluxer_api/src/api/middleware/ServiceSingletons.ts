@@ -32,10 +32,15 @@ import {HttpFederationTransport} from '@app/api/federation/FederationTransport';
 import {MeshDeviceAudienceResolver} from '@app/api/federation/relay/MeshDeviceAudienceResolver';
 import {MeshDeviceRepository} from '@app/api/federation/relay/MeshDeviceRepository';
 import {MeshDeviceService} from '@app/api/federation/relay/MeshDeviceService';
-import {NatsMeshMessageJobPublisher} from '@app/api/federation/relay/MeshInboxPushPublisher';
+import {
+	HttpMeshMessageJobPublisher,
+	type MeshMessageJobPublisher,
+	NatsMeshMessageJobPublisher,
+} from '@app/api/federation/relay/MeshInboxPushPublisher';
 import {MeshInboxPushService} from '@app/api/federation/relay/MeshInboxPushService';
 import {MeshInboxRepository} from '@app/api/federation/relay/MeshInboxRepository';
 import {MeshInboxService} from '@app/api/federation/relay/MeshInboxService';
+import {getMeshPushDelegationConfig} from '@app/api/federation/relay/MeshPushDelegationConfig';
 import {getMeshRelayConfig} from '@app/api/federation/relay/MeshRelayConfig';
 import {MeshRelayRepository} from '@app/api/federation/relay/MeshRelayRepository';
 import {MeshRelayService} from '@app/api/federation/relay/MeshRelayService';
@@ -234,6 +239,30 @@ function resolveMeshPushIconUrl(): string {
 	const directory = Config.instance.selfHosted ? 'avatars/neutral/' : 'avatars/';
 	return `${staticCdn}/${directory}0.png`;
 }
+function createNatsMeshPushPublisher(name: string): MeshMessageJobPublisher {
+	return new NatsMeshMessageJobPublisher(
+		new NatsConnectionManager({
+			url: Config.nats.coreUrl,
+			token: Config.nats.authToken || undefined,
+			name,
+		}),
+	);
+}
+export const getMeshPushJobPublisher = singleton(() => createNatsMeshPushPublisher('fluxer-api-mesh-push-central'));
+function createMeshInboxPushPublisher(): MeshMessageJobPublisher {
+	const delegation = getMeshPushDelegationConfig();
+	if (delegation.centralEndpoint !== null) {
+		if (delegation.centralSecret === null) {
+			throw new Error('Mesh push central delivery requires a central secret');
+		}
+		return new HttpMeshMessageJobPublisher({
+			endpoint: delegation.centralEndpoint,
+			secret: delegation.centralSecret,
+			timeoutMs: delegation.centralTimeoutMs,
+		});
+	}
+	return createNatsMeshPushPublisher('fluxer-api-mesh-push');
+}
 export const getMeshInboxPushService = singleton(
 	() =>
 		new MeshInboxPushService({
@@ -242,13 +271,7 @@ export const getMeshInboxPushService = singleton(
 			deviceRepository: new MeshDeviceRepository(),
 			channelRepository: getChannelRepository(),
 			kv: getKVClient(),
-			publisher: new NatsMeshMessageJobPublisher(
-				new NatsConnectionManager({
-					url: Config.nats.coreUrl,
-					token: Config.nats.authToken || undefined,
-					name: 'fluxer-api-mesh-push',
-				}),
-			),
+			publisher: createMeshInboxPushPublisher(),
 			listKnownNodeIds: () => getMeshRelayService().listKnownNodeIds(),
 			iconUrl: resolveMeshPushIconUrl(),
 			logger: Logger,

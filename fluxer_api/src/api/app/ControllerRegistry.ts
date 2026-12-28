@@ -23,14 +23,18 @@ import {FavoriteMemeController} from '@app/api/favorite_meme/FavoriteMemeControl
 import {FavoritesController} from '@app/api/favorites/FavoritesController';
 import {FederationController} from '@app/api/federation/FederationController';
 import {MeshDeviceController} from '@app/api/federation/relay/MeshDeviceController';
-import {RelayController} from '@app/api/federation/relay/RelayController';
+import {MeshPushController} from '@app/api/federation/relay/MeshPushController';
+import {getMeshPushDelegationConfig} from '@app/api/federation/relay/MeshPushDelegationConfig';
 import {MeshRelayController} from '@app/api/federation/relay/MeshRelayController';
+import {RelayController} from '@app/api/federation/relay/RelayController';
 import {GatewayController} from '@app/api/gateway/GatewayController';
 import {GeolocationController} from '@app/api/geolocation/GeolocationController';
 import {GifController} from '@app/api/gif/GifController';
 import {GuildController} from '@app/api/guild/controllers/index';
 import {InstanceController} from '@app/api/instance/InstanceController';
 import {InviteController} from '@app/api/invite/InviteController';
+import {Logger} from '@app/api/Logger';
+import {getMeshPushJobPublisher} from '@app/api/middleware/ServiceSingletons';
 import {OAuth2ApplicationsController} from '@app/api/oauth/OAuth2ApplicationsController';
 import {OAuth2Controller} from '@app/api/oauth/OAuth2Controller';
 import {OpenAPIController} from '@app/api/openapi/OpenAPIController';
@@ -79,6 +83,14 @@ export function registerControllers(routes: HonoApp, config: APIConfig): void {
 	FederationController(routes);
 	RelayController(routes);
 	MeshRelayController(routes);
+	const meshPushDelegation = getMeshPushDelegationConfig();
+	if (meshPushDelegation.centralEndpoint === null && meshPushDelegation.centralSecret !== null) {
+		MeshPushController(routes, {
+			config: meshPushDelegation,
+			publisher: getMeshPushJobPublisher(),
+			logger: Logger,
+		});
+	}
 	MeshDeviceController(routes);
 	InviteController(routes);
 	ReadStateController(routes);
