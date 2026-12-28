@@ -4,7 +4,7 @@ name: Mesh Push Validation
 on:
   pull_request:
     paths:
-      - 'fluxer_api/src/api/federation/relay/**'
+      - 'fluxer_api/src/api/federation/**'
       - 'fluxer_api/src/api/middleware/ServiceSingletons.ts'
       - 'fluxer_api/src/api/worker/**'
       - 'fluxer_api/vitest.federation.config.ts'
@@ -14,7 +14,7 @@ on:
       - main
       - federation-upstream
     paths:
-      - 'fluxer_api/src/api/federation/relay/**'
+      - 'fluxer_api/src/api/federation/**'
       - 'fluxer_api/src/api/middleware/ServiceSingletons.ts'
       - 'fluxer_api/src/api/worker/**'
       - 'fluxer_api/vitest.federation.config.ts'
@@ -64,6 +64,8 @@ jobs:
             fluxer_api/src/api/federation/relay/MeshInboxService.ts
             fluxer_api/src/api/federation/relay/MeshRelayConfig.ts
             fluxer_api/src/api/federation/relay/MeshRelayConfig.test.ts
+            fluxer_api/src/api/federation/FederationApplyService.ts
+            fluxer_api/src/api/federation/FederationMirrorService.ts
             fluxer_api/src/api/middleware/ServiceSingletons.ts
             fluxer_api/src/api/worker/tasks/PushMeshInbox.ts
             fluxer_api/src/api/worker/WorkerLaneConfig.ts
