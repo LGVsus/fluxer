@@ -90,7 +90,7 @@ describe('NatsMeshMessageJobPublisher', () => {
 describe('HttpMeshMessageJobPublisher', () => {
 	it('posts the generic job to the central endpoint with its shared secret', async () => {
 		const calls: Array<{url: string; init?: RequestInit}> = [];
-		const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
 			calls.push({url: String(input), init});
 			return new Response(JSON.stringify({ok: true}), {status: 200});
 		}) as typeof fetch;
