@@ -68,6 +68,7 @@ import processPremiumStateReconciliationQueue from '@app/api/worker/tasks/Proces
 import processStripeWebhook from '@app/api/worker/tasks/ProcessStripeWebhook';
 import prunePostgresKvTtl from '@app/api/worker/tasks/PrunePostgresKvTtl';
 import purgeChannelMessages from '@app/api/worker/tasks/PurgeChannelMessages';
+import pushMeshInbox from '@app/api/worker/tasks/PushMeshInbox';
 import reconcileAttachmentDecay from '@app/api/worker/tasks/ReconcileAttachmentDecay';
 import reconcileFederationInbox from '@app/api/worker/tasks/ReconcileFederationInbox';
 import reconcileUserPayments from '@app/api/worker/tasks/ReconcileUserPayments';
@@ -131,6 +132,7 @@ export const workerTasks: Record<WorkerTaskName, WorkerTaskHandler> = {
 	reconcileFederationInbox,
 	cleanupFederationRelay,
 	syncFederationRelay,
+	pushMeshInbox,
 	drainProductEventSpool,
 	dropDeletedReplyPings,
 	endGuildVisitsForCode: endGuildVisitsForCodeTask,

@@ -1,6 +1,6 @@
 # Malla nativa, puente web y relay central
 
-Estado: propuesta de diseño  
+Estado: propuesta de diseño con MVP web Mesh validado (ver §12)  
 Ámbito: nodos nativos (Android primero), relay central persistente y clientes web.
 
 Este documento describe una etapa posterior al MVP de federación entre servidores
@@ -406,9 +406,17 @@ de la app. No es el camino principal para una web pública.
 
 ### 7.3 Relación con el relay
 
-La web nunca llama directamente a `/relay/v2/*`. El relay solo habla con nodos
-autenticados. Si la web necesita datos que solo están en el relay, su nodo
-(sirviente o puente local) hace el pull y se los entrega ya aplicados.
+En el diseño objetivo, la web nunca llama directamente a `/relay/v2/*`: el
+relay solo habla con nodos autenticados y, si la web necesita datos que solo
+están en el relay, su nodo (servidor o puente local) hace el pull y se los
+entrega ya aplicados.
+
+Como excepción implementada en el MVP web Mesh, la pestaña actúa como
+dispositivo final: guarda su identidad de malla en IndexedDB y llama a
+`/api/relay/v2/*` a través de la API principal, que reenvía al relay. El
+navegador cifra el payload para los dispositivos destino y el relay solo
+almacena sobres cifrados con TTL. Esta vía no necesita puente local y se valida
+en dos cuentas web reales con el relay temporal.
 
 ## 8. Compatibilidad con el MVP actual
 
@@ -500,3 +508,65 @@ autenticados. Si la web necesita datos que solo están en el relay, su nodo
 - [ ] La app puede permanecer en segundo plano y sincronizar al despertar; el
       servicio en primer plano es opcional.
 - [ ] La caída del relay no pierde el mensaje en el outbox local.
+
+## 12. MVP web Mesh implementado (27-12-2026)
+
+La primera prueba E2E web entre dos cuentas y dos dispositivos reales quedó
+validada sin nodos Android:
+
+- Identidad Mesh por cuenta (`Ed25519` + `X25519`) en `fluxer-mesh-v1`,
+  persistida en IndexedDB y namespaceada por `account_key`.
+- Registro de dispositivo mediante `POST /relay/v2/devices` con prueba firmada
+  y consulta de dispositivos destino con `POST /relay/v2/devices/query`.
+- Sobre cifrado por payload y por dispositivo destino, enviado con
+  `POST /relay/v2/inbox/enqueue`; el relay temporal lo entrega en
+  `POST /relay/v2/inbox/pull` y el receptor confirma con
+  `POST /relay/v2/inbox/ack`. El relay borra el mensaje al confirmar el último
+  destino activo.
+- Historial local en `fluxer-mesh-v1/messages`; se carga desde IndexedDB aun
+  cuando el runtime Mesh todavía no terminó de activarse, para que el mensaje
+  persista tras recargar la pestaña.
+- Gate de preferencia en Ajustes avanzados (`meshEnabled`); no se envían ni
+  reciben mensajes Mesh mientras el gate esté inactivo.
+- Fallback de habilitación del relay: `FLUXER_RELAY_MESH_ENABLED` explícito
+  manda; si no está definido, `FLUXER_SELF_HOSTED=true` habilita Mesh. El
+  deshabilitado explícito sigue ganando.
+- Ajuste de firma: el cliente firma el path público sin el prefijo de `baseUrl`
+  (`/api`), porque Caddy elimina ese prefijo antes de llegar a la API.
+- La API se reconstruyó desde fuente (`fluxer_api/scripts/build.mjs`) y se
+  desplegó en `/opt/fluxer-relay/api-dist` (relay) y
+  `/opt/fluxer-merged-api/dist` (API del contenedor principal), reemplazando el
+  parche manual anterior. Ambos contenedores quedaron saludables tras el
+  reinicio; `/version.json` responde 200 y los endpoints `/relay/v2/*` existen
+  (401/400 sin autenticación, no 404).
+- Service worker/PWA validado en el build no-dev `2026.1227.1`: registra
+  `sw.js?v=2026.1227.1`, precachea 118 assets y el app shell, controla la
+  pestaña tras recargar y sirve `/app` desde caché con red offline (HTTP 200,
+  `fromServiceWorker=true`). El registro sigue desactivado en builds `dev`.
+- Validación final sobre `2026.1227.1`: E2E emitido→`202`→recibido→ACK
+  (`remaining:0`, `deleted:true`) con dos mensajes persistidos en IndexedDB en
+  ambos perfiles, y el receptor muestra el último mensaje tras recargar
+  (el historial local se hidrata en dos fases, ~9 s el primero y ~21 s el
+  último con el service worker activo).
+
+### Pendientes conocidos del MVP web
+
+- Sync entre múltiples dispositivos del remitente y reconciliación de ACK
+  multi-dispositivo propia del emisor.
+- Edición, borrado, reacciones, pins, hilos y reenvíos siguen en la API central;
+  el MVP Mesh solo entrega mensajes y referencias de respuesta básicas.
+- Adjuntos y medios: el envío Mesh los rechaza explícitamente; falta el flujo
+  P2P/cifrado por objeto.
+- Verificación criptográfica de autor/`space_id` en el receptor: hoy se valida
+  que el sobre esté dirigido al dispositivo y que el payload corresponda al
+  `space_id` del canal, pero no hay una garantía fuerte de que un miembro
+  malicioso del espacio no pueda atribuir autoría.
+- Garantía por dispositivo destinatario cuando un usuario tiene varios
+  dispositivos o estos rotan; hace falta política de revocación/limpieza de
+  claves antiguas y de reintentos.
+- Historial local: el MVP muestra los mensajes locales al recargar, pero aún no
+  tiene jump/around completo a mensajes antiguos ni compactación/expiración
+  local.
+- PWA/service worker: falta ejercitar la actualización automática entre builds
+  consecutivos (instalación de nueva versión, limpieza de cachés antiguas y
+  aviso de recarga) y la recarga completa de la app autenticada en offline.

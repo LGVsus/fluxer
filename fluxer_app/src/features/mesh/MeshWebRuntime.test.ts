@@ -13,7 +13,7 @@ import {
 import {MeshWebRuntime} from '@app/features/mesh/MeshWebRuntime';
 import type {MeshLocalMessage} from '@app/features/mesh/MeshWebStore';
 
-const NOW = Date.parse('2026-12-27T12:00:00.000Z');
+const NOW = Date.now() + 24 * 60 * 60 * 1000;
 const SPACE = 'sp_runtimeFixtureSpace12345';
 const CHANNEL_ID = '5001';
 const USER_ID = '1001';
@@ -138,7 +138,7 @@ test('activates a web device, syncs the encrypted inbox, and sends envelopes to 
 			const valid = await verifyMeshBytes(
 				await buildRelaySigningBytes({
 					method: 'POST',
-					path: `${url.pathname}${url.search}`,
+					path: `${url.pathname.replace(/^\/api(?=\/relay\/)/, '')}${url.search}`,
 					timestamp,
 					body: String(init?.body ?? ''),
 				}),
@@ -187,7 +187,7 @@ test('activates a web device, syncs the encrypted inbox, and sends envelopes to 
 			const valid = await verifyMeshBytes(
 				await buildRelaySigningBytes({
 					method: 'POST',
-					path: url.pathname,
+					path: url.pathname.replace(/^\/api(?=\/relay\/)/, ''),
 					timestamp: headers.get('x-fluxer-timestamp') ?? '',
 					body: String(init?.body ?? ''),
 				}),

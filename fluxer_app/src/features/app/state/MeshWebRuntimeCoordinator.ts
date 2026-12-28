@@ -2,6 +2,7 @@
 
 import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import {MeshWebRuntime} from '@app/features/mesh/MeshWebRuntime';
+import {attachMeshMessagingRuntime} from '@app/features/mesh/MeshMessaging';
 import MeshRuntimeStatus, {idleMeshRuntimeSnapshot} from '@app/features/mesh/MeshRuntimeStatus';
 import {MeshLocalMessageStore, MeshWebIdentityStore} from '@app/features/mesh/MeshWebStore';
 import {AccountScopedWork} from '@app/features/platform/state/AccountScopedWork';
@@ -31,6 +32,7 @@ function stopRuntime(): void {
 	activeAccountKey = null;
 	activeToken = null;
 	activeApiBaseUrl = null;
+	attachMeshMessagingRuntime(null);
 	runtime?.deactivate();
 	MeshRuntimeStatus.setSnapshot(idleMeshRuntimeSnapshot());
 }
@@ -94,6 +96,7 @@ async function reconcileMeshRuntime(): Promise<void> {
 	activeAccountKey = accountKey;
 	activeToken = token;
 	activeApiBaseUrl = apiBaseUrl;
+	attachMeshMessagingRuntime(runtime);
 	runtimeStatusUnsubscribe = runtime.subscribe((snapshot) => {
 		if (activeRuntime === runtime) MeshRuntimeStatus.setSnapshot(snapshot);
 	});

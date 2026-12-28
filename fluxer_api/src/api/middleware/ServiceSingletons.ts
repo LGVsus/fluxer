@@ -34,6 +34,8 @@ import {getMeshRelayConfig} from '@app/api/federation/relay/MeshRelayConfig';
 import {MeshDeviceAudienceResolver} from '@app/api/federation/relay/MeshDeviceAudienceResolver';
 import {MeshDeviceRepository} from '@app/api/federation/relay/MeshDeviceRepository';
 import {MeshDeviceService} from '@app/api/federation/relay/MeshDeviceService';
+import {NatsMeshMessageJobPublisher} from '@app/api/federation/relay/MeshInboxPushPublisher';
+import {MeshInboxPushService} from '@app/api/federation/relay/MeshInboxPushService';
 import {MeshInboxRepository} from '@app/api/federation/relay/MeshInboxRepository';
 import {MeshInboxService} from '@app/api/federation/relay/MeshInboxService';
 import {MeshRelayRepository} from '@app/api/federation/relay/MeshRelayRepository';
@@ -222,6 +224,33 @@ export const getMeshInboxService = singleton(
 			repository: new MeshInboxRepository(),
 			isActiveNode: (nodeId) => getMeshRelayService().isActiveNode(nodeId),
 			listKnownNodeIds: () => getMeshRelayService().listKnownNodeIds(),
+			logger: Logger,
+		}),
+);
+function resolveMeshPushIconUrl(): string {
+	const configured = Config.instance.branding.iconUrl?.trim();
+	if (configured) return configured;
+	const staticCdn = Config.endpoints.staticCdn.replace(/\/+$/, '');
+	const directory = Config.instance.selfHosted ? 'avatars/neutral/' : 'avatars/';
+	return `${staticCdn}/${directory}0.png`;
+}
+export const getMeshInboxPushService = singleton(
+	() =>
+		new MeshInboxPushService({
+			config: getMeshRelayConfig(),
+			repository: new MeshInboxRepository(),
+			deviceRepository: new MeshDeviceRepository(),
+			channelRepository: getChannelRepository(),
+			kv: getKVClient(),
+			publisher: new NatsMeshMessageJobPublisher(
+				new NatsConnectionManager({
+					url: Config.nats.coreUrl,
+					token: Config.nats.authToken || undefined,
+					name: 'fluxer-api-mesh-push',
+				}),
+			),
+			listKnownNodeIds: () => getMeshRelayService().listKnownNodeIds(),
+			iconUrl: resolveMeshPushIconUrl(),
 			logger: Logger,
 		}),
 );

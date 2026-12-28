@@ -30,6 +30,9 @@ const MAX_MAX_EVENT_BYTES = 8 * 1024 * 1024;
 const DEFAULT_CLEANUP_BATCH_SIZE = 500;
 const MIN_CLEANUP_BATCH_SIZE = 1;
 const MAX_CLEANUP_BATCH_SIZE = 5_000;
+const DEFAULT_PUSH_DELAY_MS = 60_000;
+const MIN_PUSH_DELAY_MS = 0;
+const MAX_PUSH_DELAY_MS = 24 * 60 * 60 * 1000;
 
 export interface MeshRelayStaticNode {
 	nodeId: string;
@@ -49,6 +52,8 @@ export interface MeshRelayConfig {
 	requestSkewMs: number;
 	maxEventBytes: number;
 	cleanupBatchSize: number;
+	pushEnabled: boolean;
+	pushDelayMs: number;
 }
 
 interface MeshRelayStaticNodeInput {
@@ -145,11 +150,14 @@ function disabledConfig(): MeshRelayConfig {
 		requestSkewMs: DEFAULT_REQUEST_SKEW_MS,
 		maxEventBytes: DEFAULT_MAX_EVENT_BYTES,
 		cleanupBatchSize: DEFAULT_CLEANUP_BATCH_SIZE,
+		pushEnabled: false,
+		pushDelayMs: DEFAULT_PUSH_DELAY_MS,
 	};
 }
 
 export function loadMeshRelayConfig(env: NodeJS.ProcessEnv = process.env): MeshRelayConfig {
-	if (readBoolean(env, 'FLUXER_RELAY_MESH_ENABLED') !== true) {
+	const enabled = readBoolean(env, 'FLUXER_RELAY_MESH_ENABLED');
+	if (enabled === false || (enabled === undefined && readBoolean(env, 'FLUXER_SELF_HOSTED') !== true)) {
 		return disabledConfig();
 	}
 	const staticNodes = parseStaticNodes(readEnvValue(env, 'FLUXER_RELAY_MESH_NODES'));
@@ -207,6 +215,14 @@ export function loadMeshRelayConfig(env: NodeJS.ProcessEnv = process.env): MeshR
 			DEFAULT_CLEANUP_BATCH_SIZE,
 			MIN_CLEANUP_BATCH_SIZE,
 			MAX_CLEANUP_BATCH_SIZE,
+		),
+		pushEnabled: readBoolean(env, 'FLUXER_RELAY_MESH_PUSH_ENABLED') ?? true,
+		pushDelayMs: readBoundedInteger(
+			env,
+			'FLUXER_RELAY_MESH_PUSH_DELAY_MS',
+			DEFAULT_PUSH_DELAY_MS,
+			MIN_PUSH_DELAY_MS,
+			MAX_PUSH_DELAY_MS,
 		),
 	};
 }

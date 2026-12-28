@@ -22,6 +22,17 @@ describe('loadMeshRelayConfig', () => {
 			registrationSecret: null,
 		});
 		expect(loadMeshRelayConfig({FLUXER_RELAY_ENABLED: 'true'}).enabled).toBe(false);
+		expect(loadMeshRelayConfig({FLUXER_SELF_HOSTED: 'false'}).enabled).toBe(false);
+	});
+
+	it('defaults to enabled on self-hosted deployments unless explicitly disabled', () => {
+		expect(loadMeshRelayConfig({FLUXER_SELF_HOSTED: 'true'}).enabled).toBe(true);
+		expect(
+			loadMeshRelayConfig({FLUXER_SELF_HOSTED: 'true', FLUXER_RELAY_MESH_ENABLED: 'false'}).enabled,
+		).toBe(false);
+		expect(
+			loadMeshRelayConfig({FLUXER_SELF_HOSTED: 'false', FLUXER_RELAY_MESH_ENABLED: 'true'}).enabled,
+		).toBe(true);
 	});
 
 	it('loads a verified static node allowlist', () => {
@@ -69,6 +80,36 @@ describe('loadMeshRelayConfig', () => {
 			loadMeshRelayConfig({
 				FLUXER_RELAY_MESH_ENABLED: 'true',
 				FLUXER_RELAY_MESH_PULL_LIMIT: '1001',
+			}),
+		).toThrow(/between/);
+	});
+
+	it('loads mesh push fallback settings', () => {
+		const defaults = loadMeshRelayConfig({FLUXER_RELAY_MESH_ENABLED: 'true'});
+		expect(defaults.pushEnabled).toBe(true);
+		expect(defaults.pushDelayMs).toBe(60_000);
+		const disabled = loadMeshRelayConfig({
+			FLUXER_RELAY_MESH_ENABLED: 'false',
+			FLUXER_RELAY_MESH_PUSH_ENABLED: 'true',
+		});
+		expect(disabled.pushEnabled).toBe(false);
+		const custom = loadMeshRelayConfig({
+			FLUXER_RELAY_MESH_ENABLED: 'true',
+			FLUXER_RELAY_MESH_PUSH_ENABLED: 'false',
+			FLUXER_RELAY_MESH_PUSH_DELAY_MS: '0',
+		});
+		expect(custom.pushEnabled).toBe(false);
+		expect(custom.pushDelayMs).toBe(0);
+		expect(() =>
+			loadMeshRelayConfig({
+				FLUXER_RELAY_MESH_ENABLED: 'true',
+				FLUXER_RELAY_MESH_PUSH_ENABLED: 'maybe',
+			}),
+		).toThrow(/true or false/);
+		expect(() =>
+			loadMeshRelayConfig({
+				FLUXER_RELAY_MESH_ENABLED: 'true',
+				FLUXER_RELAY_MESH_PUSH_DELAY_MS: '86400001',
 			}),
 		).toThrow(/between/);
 	});

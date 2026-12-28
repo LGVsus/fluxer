@@ -64,7 +64,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function parseTargetDevices(row: MeshInboxMessageRow): Array<string> | null {
+export function parseMeshInboxTargetDevices(row: MeshInboxMessageRow): Array<string> | null {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(row.target_devices) as unknown;
@@ -269,7 +269,7 @@ export class MeshInboxService {
 				await this.deleteMessageCascade(message);
 				continue;
 			}
-			const targets = parseTargetDevices(message);
+			const targets = parseMeshInboxTargetDevices(message);
 			if (!targets || !targets.includes(nodeId)) {
 				await this.deleteMessageCascade(message);
 				continue;
@@ -303,7 +303,7 @@ export class MeshInboxService {
 		}
 		const message = await this.repository.getMessage(input.sender_node_id, input.message_id);
 		if (!message) return {ok: true, remaining: 0, deleted: true};
-		const targets = parseTargetDevices(message);
+		const targets = parseMeshInboxTargetDevices(message);
 		if (!targets) {
 			await this.deleteMessageCascade(message);
 			return {ok: true, remaining: 0, deleted: true};
@@ -351,7 +351,7 @@ export class MeshInboxService {
 	}
 
 	private async deleteMessageCascade(message: MeshInboxMessageRow): Promise<void> {
-		const targets = parseTargetDevices(message) ?? [];
+		const targets = parseMeshInboxTargetDevices(message) ?? [];
 		for (const target of targets) {
 			await this.repository.deleteTarget(target, message.message_id);
 			await this.repository.deleteAck(message.message_id, target);

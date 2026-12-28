@@ -9,6 +9,7 @@ import {
 import {ensurePostgresKvSchema, PostgresKvQueryExecutor} from '@app/api/database/PostgresKvQueryExecutor';
 import {startEmailOutboxSampler} from '@app/api/email/EmailOutboxSampler';
 import {getFederationConfig} from '@app/api/federation/FederationConfig';
+import {getMeshRelayConfig} from '@app/api/federation/relay/MeshRelayConfig';
 import {getRelayConfig} from '@app/api/federation/relay/RelayConfig';
 import {queueSendPollsBackfill} from '@app/api/guild/services/PollPermissionBackfill';
 import {
@@ -90,7 +91,14 @@ function registerCronJobs(cron: CronScheduler, jobsStreamMaxAgeMs: number, kvCli
 	});
 	cron.upsert('cleanupFederationRelay', 'cleanupFederationRelay', {}, '0 */5 * * * *', {
 		ledger: false,
-		enabled: () => getRelayConfig().enabled,
+		enabled: () => getRelayConfig().enabled || getMeshRelayConfig().enabled,
+	});
+	cron.upsert('pushMeshInbox', 'pushMeshInbox', {}, '*/30 * * * * *', {
+		ledger: false,
+		enabled: () => {
+			const config = getMeshRelayConfig();
+			return config.enabled && config.pushEnabled;
+		},
 	});
 	if (Config.cachePurge.adapter !== 'none') {
 		cron.upsert('processCachePurgeQueue', 'processCachePurgeQueue', {}, '*/10 * * * * *', {ledger: false});

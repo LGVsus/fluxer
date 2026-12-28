@@ -109,6 +109,7 @@ const LANE_CONFIG = {
 			'reconcileFederationInbox',
 			'cleanupFederationRelay',
 			'syncFederationRelay',
+			'pushMeshInbox',
 			'indexChannelMessages',
 			'indexGuildMembers',
 			'processAssetDeletionQueue',

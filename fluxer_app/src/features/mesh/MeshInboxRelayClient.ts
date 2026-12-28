@@ -63,7 +63,7 @@ export class MeshInboxRelayClient {
 	constructor(options: MeshInboxRelayClientOptions) {
 		this.identity = options.identity;
 		this.baseUrl = (options.baseUrl ?? '').replace(/\/+$/, '');
-		this.fetchImpl = options.fetchImpl ?? fetch;
+		this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
 		this.now = options.now ?? (() => Date.now());
 	}
 
@@ -235,7 +235,15 @@ export class MeshInboxRelayClient {
 	private externallyVisiblePath(url: string): string {
 		const base = typeof globalThis.location?.href === 'string' ? globalThis.location.href : 'http://localhost/';
 		const parsed = new URL(url, base);
-		return `${parsed.pathname}${parsed.search}`;
+		let pathname = parsed.pathname;
+		if (this.baseUrl.length > 0) {
+			const parsedBase = new URL(this.baseUrl, base);
+			const prefix = parsedBase.pathname.replace(/\/+$/, '');
+			if (prefix.length > 0 && (pathname === prefix || pathname.startsWith(`${prefix}/`))) {
+				pathname = pathname.slice(prefix.length) || '/';
+			}
+		}
+		return `${pathname}${parsed.search}`;
 	}
 }
 

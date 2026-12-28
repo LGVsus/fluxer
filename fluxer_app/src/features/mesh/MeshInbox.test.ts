@@ -12,7 +12,7 @@ import {
 	verifyMeshBytes,
 } from '@app/features/mesh/MeshWebCrypto';
 
-const NOW = Date.parse('2026-12-27T12:00:00.000Z');
+const NOW = Date.now() + 24 * 60 * 60 * 1000;
 const SPACE = 'sp_fixtureSpaceId1234567890';
 
 test('seals and opens encrypted inbox envelopes only for target devices', async () => {
@@ -80,7 +80,7 @@ test('syncs the inbox and acknowledges only after local storage succeeds', async
 		const timestamp = headers.get('x-fluxer-timestamp') ?? '';
 		const signature = headers.get('x-fluxer-signature') ?? '';
 		const valid = await verifyMeshBytes(
-			await buildRelaySigningBytes({method: 'POST', path: `${url.pathname}${url.search}`, timestamp, body}),
+			await buildRelaySigningBytes({method: 'POST', path: `${url.pathname.replace(/^\/api(?=\/relay\/)/, '')}${url.search}`, timestamp, body}),
 			signature,
 			publicKey,
 		);

@@ -23,6 +23,11 @@ import GuildMatureContentAgree from '@app/features/guild/state/GuildMatureConten
 import {DELETE_MESSAGE_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
 import GuildMembers from '@app/features/member/state/GuildMembers';
 import {
+	isMeshChannelHandled,
+	loadMeshChannelMessages,
+	sendMeshChannelMessage,
+} from '@app/features/mesh/MeshMessaging';
+import {
 	type MessageFetchCacheHit,
 	resolveMessageFetchExecutionDecision,
 	resolveMessageFetchPreflightDecision,
@@ -291,6 +296,27 @@ function handleForcedMessageLoadFailure(channelId: string, jump?: JumpOptions): 
 	return [];
 }
 
+function mergeMeshMessages(
+	serverMessages: Array<WireMessage>,
+	meshMessages: Array<WireMessage>,
+	before: string | null,
+	after: string | null,
+	limit: number,
+): Array<WireMessage> {
+	const filteredMesh = meshMessages.filter(
+		(message) =>
+			(before == null || SnowflakeUtils.compare(message.id, before) < 0) &&
+			(after == null || SnowflakeUtils.compare(message.id, after) > 0),
+	);
+	if (filteredMesh.length === 0) return serverMessages;
+	const merged = new Map<string, WireMessage>();
+	for (const message of filteredMesh) merged.set(message.id, message);
+	for (const message of serverMessages) merged.set(message.id, message);
+	return Array.from(merged.values())
+		.sort((a, b) => SnowflakeUtils.compare(b.id, a.id))
+		.slice(0, limit);
+}
+
 async function requestChannelMessages(
 	channelId: string,
 	before: string | null,
@@ -298,12 +324,19 @@ async function requestChannelMessages(
 	limit: number,
 	around: string | null,
 ): Promise<Array<WireMessage>> {
+	const meshMessages = around == null ? await loadMeshChannelMessages(channelId) : [];
 	const asOf = SavedMessageState.beginRead();
 	const response = await http.get<Array<WireMessage>>(Endpoints.CHANNEL_MESSAGES(channelId), {
 		query: {before, after, limit, around, ...SavedMessageState.readQuery},
 		retries: 2,
 	});
-	const messages = SavedMessageState.takeMessages(asOf, response.body ?? []);
+	const messages = mergeMeshMessages(
+		SavedMessageState.takeMessages(asOf, response.body ?? []),
+		meshMessages,
+		before,
+		after,
+		limit,
+	);
 	for (const message of messages) MessagePollVotes.handlePollMessage(message);
 	return messages;
 }
@@ -725,6 +758,36 @@ export async function send(channelId: string, params: SendMessageParams): Promis
 	if (!MessageQueue.consumeLocalSendReservation(channelId, params.nonce)) {
 		MessageQueue.rejectLocalRateLimitedSend(channelId, params.nonce, params.hasAttachments);
 		return null;
+	}
+	const meshChannel = Channels.getChannel(channelId);
+	if (meshChannel && isMeshChannelHandled(meshChannel)) {
+		const unsupported =
+			params.hasAttachments ||
+			params.favoriteMemeId !== undefined ||
+			params.poll !== undefined ||
+			params.tts === true ||
+			(params.stickers?.length ?? 0) > 0 ||
+			(params.messageReference !== undefined && params.messageReference.type !== undefined && params.messageReference.type !== 0);
+		if (unsupported) {
+			logger.warn('Mesh messaging does not support this message type in this channel', {channelId});
+			sendError(channelId, params.nonce);
+			return null;
+		}
+		try {
+			const message = await sendMeshChannelMessage({
+				channelId,
+				messageId: params.nonce,
+				content: params.content,
+				flags: params.flags,
+				messageReference: params.messageReference,
+			});
+			Messages.handleIncomingMessage({channelId, message});
+			return message;
+		} catch (error) {
+			logger.warn('Mesh message send failed', {channelId, error});
+			sendError(channelId, params.nonce);
+			return null;
+		}
 	}
 	const sendOrder = Accessibility.sequentialFileSend && params.hasAttachments ? nextChannelOrder(channelId) : -1;
 	const prepared = await prepareSendAttachments(channelId, params);
